@@ -34,7 +34,7 @@ function monitorPayload() {
       telegramGroups: config.telegram.groups.filter((group) => group.enabled).length,
       approvedAccounts: config.approved_accounts.filter((account) => account.enabled).length,
       gmgn: config.gmgn.dry_run ? "dry-run" : "live",
-      wallet: config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS || "not configured"
+      wallet: maskAddress(config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS)
     },
     groups: config.telegram.groups.map((group) => ({
       id: group.id,
@@ -55,6 +55,18 @@ function monitorPayload() {
     strategy: config.trade.exit_strategy,
     ...db.monitoringSnapshot()
   };
+}
+
+function maskAddress(address?: string): string {
+  if (!address) {
+    return "not configured";
+  }
+
+  if (address.length <= 12) {
+    return `${address.slice(0, 3)}...`;
+  }
+
+  return `${address.slice(0, 6)}...${address.slice(-4)}`;
 }
 
 const dashboardHtml = String.raw`<!doctype html>

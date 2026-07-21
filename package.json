@@ -10,6 +10,7 @@
     "telegram:dialogs": "tsx src/tools/listTelegramDialogs.ts",
     "dashboard:dev": "tsx src/server/index.ts",
     "dashboard:start": "node dist/src/server/index.js",
+    "latency:probe": "tsx src/tools/latencyProbe.ts",
     "build": "tsc -p tsconfig.worker.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run test"

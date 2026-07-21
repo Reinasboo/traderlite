@@ -24,8 +24,8 @@ logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.ap
 startPositionMonitor(config, db, gmgn, logger);
 
 const client = await startTelegramListener(config, async (message) => {
+  const handlerStartedAt = Date.now();
   const approvedAccount = findApprovedAccount(config, message.sender);
-  db.logEvent("message_received", { messageId: message.id, sender: message.sender, latencyMs: Date.now() - message.receivedAt });
 
   if (!approvedAccount) {
     db.logEvent("skipped", { messageId: message.id, reason: "sender_not_approved" });
@@ -33,15 +33,21 @@ const client = await startTelegramListener(config, async (message) => {
   }
 
   const tokens = detectTokens(message.text);
+  const parsedAt = Date.now();
   if (tokens.length === 0) {
-    db.logEvent("skipped", { messageId: message.id, reason: "no_contract_detected" });
+    db.logEvent("skipped", {
+      messageId: message.id,
+      reason: "no_contract_detected",
+      latencyMs: parsedAt - message.receivedAt,
+      parseMs: parsedAt - handlerStartedAt
+    });
     return;
   }
 
   const profile = profileForAccount(config, approvedAccount);
 
   for (const token of tokens) {
-    const reason = rejectionReason(config, db, token);
+    const reason = rejectionReason(config, token);
     const intent = {
       token,
       trader: message.sender,
@@ -59,18 +65,22 @@ const client = await startTelegramListener(config, async (message) => {
       continue;
     }
 
+    const reserveStartedAt = Date.now();
     if (!db.reserveToken(token, message.id)) {
       db.recordTrade(intent, "duplicate", undefined, "Token already reserved or bought before.");
       db.logEvent("duplicate", { token, messageId: message.id });
       continue;
     }
+    const reservedAt = Date.now();
 
     const delayMs = resolveDelay(profile.delay_ms);
     await sleep(delayMs);
 
     try {
-      db.logEvent("gmgn_execution_started", { token, delayMs, latencyMs: Date.now() - message.receivedAt });
+      const executionStartedAt = Date.now();
+      logger.info({ token, delayMs, latencyMs: executionStartedAt - message.receivedAt }, "gmgn execution starting");
       const result = await gmgn.buy(intent);
+      const executionFinishedAt = Date.now();
       const entryPrice = result.fillPriceUsd ?? (await gmgn.tokenSnapshot(token.chain, token.contract))?.priceUsd ?? (config.gmgn.dry_run ? 1 : undefined);
       db.recordTrade(intent, "bought", result.txHash);
       db.markTokenReservation(token, "bought", result.txHash);
@@ -81,7 +91,17 @@ const client = await startTelegramListener(config, async (message) => {
       }
 
       const positionId = db.openPosition(intent, entryPrice, result.txHash);
-      db.logEvent("trade_executed", { token, positionId, txHash: result.txHash, stdout: result.stdout });
+      db.logEvent("trade_executed", {
+        token,
+        positionId,
+        txHash: result.txHash,
+        stdout: result.stdout,
+        latencyMs: executionStartedAt - message.receivedAt,
+        parseMs: parsedAt - handlerStartedAt,
+        reserveMs: reservedAt - reserveStartedAt,
+        preExecutionMs: executionStartedAt - message.receivedAt,
+        gmgnMs: executionFinishedAt - executionStartedAt
+      });
     } catch (error) {
       const messageText = error instanceof Error ? error.message : String(error);
       db.recordTrade(intent, "failed", undefined, messageText);
