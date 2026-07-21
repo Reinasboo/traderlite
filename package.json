@@ -1,0 +1,32 @@
+{
+  "name": "trader-lite",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dist/src/runtime/startAll.js",
+    "bot:dev": "tsx src/worker/index.ts",
+    "bot:start": "node dist/src/worker/index.js",
+    "telegram:dialogs": "tsx src/tools/listTelegramDialogs.ts",
+    "dashboard:dev": "tsx src/server/index.ts",
+    "dashboard:start": "node dist/src/server/index.js",
+    "build": "tsc -p tsconfig.worker.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run test"
+  },
+  "dependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "better-sqlite3": "^11.7.0",
+    "dotenv": "^16.4.7",
+    "pino": "^9.6.0",
+    "telegram": "^2.26.16",
+    "yaml": "^2.6.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.10"
+  }
+}

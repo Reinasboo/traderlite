@@ -1,0 +1,224 @@
+# Trader Lite
+
+Telegram Alpha Copy Trader is a low-latency TypeScript bot that monitors approved Telegram accounts in selected groups, detects token contracts or supported token links, and routes buys/sells through GMGN CLI.
+
+The dashboard is read-only. It monitors bot status, approved traders, monitored groups, open positions, closed positions, exits, PnL, trades, and logs. It cannot trigger trades or change settings.
+
+## Features
+
+- Telegram MTProto listener using a normal Telegram user session
+- Private group support through numeric Telegram chat IDs
+- Approved account whitelist by username, Telegram ID, or display name
+- Solana/EVM contract and link detection
+- GMGN swap execution adapter
+- Database-level duplicate protection per `(chain, contract)`
+- SQLite position, trade, exit, event, and price snapshot storage
+- Read-only terminal-style dashboard
+- Configurable 5x/7x take profit, -60% stop loss, post-5x trailing stop, and momentum take-profit guard
+- Railway-friendly start command
+
+## Safety Defaults
+
+The default config uses:
+
+- `GMGN_DRY_RUN=true`
+- `0.05 SOL` buy size
+- `500` slippage bps
+- duplicate protection enabled
+- read-only dashboard
+
+Do not disable dry-run until Telegram monitoring, token detection, GMGN market reads, wallet config, and a controlled test trade are verified.
+
+## Install
+
+```bash
+npm install
+copy config.example.yaml config.yaml
+copy .env.example .env
+```
+
+On macOS/Linux:
+
+```bash
+cp config.example.yaml config.yaml
+cp .env.example .env
+```
+
+## Environment
+
+Fill `.env`:
+
+```env
+CONFIG_PATH=config.yaml
+DATABASE_PATH=./trader-lite.sqlite
+
+TELEGRAM_API_ID=
+TELEGRAM_API_HASH=
+TELEGRAM_SESSION=
+
+GMGN_CLI_PATH=gmgn-cli
+GMGN_DRY_RUN=true
+GMGN_WALLET_ADDRESS=
+GMGN_API_KEY=
+GMGN_PRIVATE_KEY=
+GMGN_ALLOW_AUTOMATED_TRADES=
+
+NOTIFY_TELEGRAM_ENABLED=false
+NOTIFY_TELEGRAM_CHAT_ID=
+```
+
+Create Telegram API credentials at:
+
+```text
+https://my.telegram.org/apps
+```
+
+## Telegram Session
+
+This bot connects as your normal Telegram user through MTProto, not as a Telegram Bot API bot.
+
+For the first run, leave `TELEGRAM_SESSION=` empty and run:
+
+```bash
+npm run bot:dev
+```
+
+Enter the phone number, Telegram login code, and 2FA password if prompted. The bot prints:
+
+```text
+Telegram session: ...
+```
+
+Paste that full string into `.env` as `TELEGRAM_SESSION`. Future runs can reconnect without interactive login.
+
+## Private Groups
+
+Private groups need a numeric chat ID for strict filtering.
+
+List dialogs:
+
+```bash
+npm run telegram:dialogs
+```
+
+Find your group and put its numeric `id` in `config.yaml`:
+
+```yaml
+telegram:
+  groups:
+    - id: -1001234567890
+      title: "Private Alpha Group"
+      enabled: true
+```
+
+## Whitelist Traders
+
+Only approved accounts trigger buys:
+
+```yaml
+approved_accounts:
+  - username: "TraderOne"
+    enabled: true
+    profile:
+      amount: "0.05 SOL"
+      slippage_bps: 500
+      priority_fee: "0.01 SOL"
+      delay_ms: 0
+  - username: "TraderTwo"
+    enabled: true
+    profile: {}
+```
+
+`profile: {}` inherits the defaults under `trade`.
+
+## Run Locally
+
+Start dashboard only:
+
+```bash
+npm run dashboard:dev
+```
+
+Start bot only:
+
+```bash
+npm run bot:dev
+```
+
+Build and run both dashboard and bot:
+
+```bash
+npm run build
+npm start
+```
+
+Dashboard defaults to:
+
+```text
+http://localhost:3000
+```
+
+## Exit Strategy
+
+Default strategy:
+
+- Stop loss: sell 100% at -60% from entry.
+- First take profit: sell 50% at 5x from entry.
+- After 5x take profit: enable trailing stop.
+- Trailing stop: close remaining position after a 50% drawdown from the post-5x peak.
+- Second take profit: sell 50% of remaining at 7x from entry.
+- Momentum take profit: after 5x only, sell 50% when 5-minute momentum turns negative beyond the configured threshold. It never fires below 5x.
+
+## Live Trading
+
+Live unattended execution requires all of these:
+
+```env
+GMGN_DRY_RUN=false
+GMGN_WALLET_ADDRESS=your-wallet
+GMGN_API_KEY=your-gmgn-api-key
+GMGN_PRIVATE_KEY=your-wallet-private-key-or-gmgn-execution-key
+GMGN_ALLOW_AUTOMATED_TRADES=1
+```
+
+The executor is wired for:
+
+- `gmgn-cli swap`
+- `gmgn-cli token info`
+- `gmgn-cli market kline`
+
+Keep private keys and Telegram sessions out of git.
+
+## Checks
+
+```bash
+npm audit
+npm test
+npm run typecheck
+npm run build
+```
+
+## Railway
+
+The repository includes `railway.toml`.
+
+Set Railway environment variables from `.env`, especially:
+
+- `CONFIG_YAML` with the contents of your private YAML config, or `CONFIG_PATH=config.yaml` if you provide a mounted/generated config file
+- `TELEGRAM_API_ID`
+- `TELEGRAM_API_HASH`
+- `TELEGRAM_SESSION`
+- `GMGN_CLI_PATH`
+- `GMGN_DRY_RUN`
+- `GMGN_WALLET_ADDRESS`
+- `GMGN_API_KEY`
+- `GMGN_PRIVATE_KEY`
+- `GMGN_ALLOW_AUTOMATED_TRADES`
+
+Railway runs:
+
+```bash
+npm start
+```
+
+which starts both the read-only dashboard and the Telegram worker.

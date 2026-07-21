@@ -1,0 +1,109 @@
+import { TelegramClient } from "telegram";
+import { NewMessage } from "telegram/events/index.js";
+import { StringSession } from "telegram/sessions/index.js";
+import type { EntityLike } from "telegram/define.js";
+import type { AppConfig } from "../config.js";
+
+export type TelegramMessageHandler = (message: {
+  id: string;
+  chatId: string;
+  text: string;
+  sender: {
+    username?: string;
+    telegramId?: string;
+    displayName?: string;
+  };
+  receivedAt: number;
+}) => Promise<void>;
+
+export async function startTelegramListener(config: AppConfig, handler: TelegramMessageHandler): Promise<TelegramClient> {
+  const client = new TelegramClient(
+    new StringSession(config.telegram.session),
+    config.telegram.api_id,
+    config.telegram.api_hash,
+    { connectionRetries: 10 }
+  );
+
+  await client.start({
+    phoneNumber: async () => promptValue("Telegram phone number"),
+    password: async () => promptValue("Telegram 2FA password"),
+    phoneCode: async () => promptValue("Telegram login code"),
+    onError: (error) => console.error(error)
+  });
+
+  if (config.telegram.session.trim()) {
+    console.log("Telegram session loaded from environment.");
+  } else {
+    console.log("Telegram session:", client.session.save());
+  }
+
+  const chatFilters = await resolveChatFilters(client, config);
+
+  client.addEventHandler(async (event) => {
+    const message = event.message;
+    const sender = await message.getSender();
+    const senderLike = sender as { username?: string; firstName?: string; lastName?: string; id?: { toString(): string } };
+
+    await handler({
+      id: String(message.id),
+      chatId: String(message.chatId ?? ""),
+      text: message.message ?? "",
+      sender: {
+        username: senderLike.username,
+        telegramId: senderLike.id?.toString(),
+        displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
+      },
+      receivedAt: Date.now()
+    });
+  }, new NewMessage(chatFilters.length > 0 ? { chats: chatFilters } : {}));
+
+  return client;
+}
+
+function isResolvableChatFilter(id: string | number): boolean {
+  if (typeof id === "number") return true;
+  const trimmed = id.trim();
+  return /^-?\d+$/.test(trimmed) || trimmed.startsWith("@") || trimmed.startsWith("https://t.me/") || trimmed.startsWith("t.me/");
+}
+
+async function resolveChatFilters(client: TelegramClient, config: AppConfig): Promise<EntityLike[]> {
+  const enabledGroups = config.telegram.groups.filter((group) => group.enabled);
+  const directFilters = enabledGroups.map((group) => group.id).filter(isResolvableChatFilter) as EntityLike[];
+  const titleFilters = enabledGroups.filter((group) => !isResolvableChatFilter(group.id));
+
+  if (titleFilters.length === 0) {
+    return directFilters;
+  }
+
+  const dialogs = await client.getDialogs({});
+  const resolvedByTitle = titleFilters.flatMap((group) => {
+    const wanted = normalizeTitle(group.title ?? String(group.id));
+    const matches = dialogs.filter((dialog) => normalizeTitle(dialog.title ?? "") === wanted);
+
+    if (matches.length === 0) {
+      console.warn(`Could not resolve private Telegram group "${group.title ?? group.id}" from dialogs. Run npm run telegram:dialogs and use its numeric id.`);
+      return [];
+    }
+
+    if (matches.length > 1) {
+      console.warn(`Multiple Telegram dialogs matched "${group.title ?? group.id}". Run npm run telegram:dialogs and use the numeric id.`);
+      return [];
+    }
+
+    console.log(`Resolved private Telegram group "${matches[0].title}" for monitoring.`);
+    return [(matches[0].entity ?? matches[0].id) as EntityLike];
+  });
+
+  return [...directFilters, ...resolvedByTitle];
+}
+
+function normalizeTitle(title: string): string {
+  return title.replace(/[’‘]/g, "'").trim().toLowerCase();
+}
+
+async function promptValue(label: string): Promise<string> {
+  process.stdout.write(`${label}: `);
+  return new Promise((resolve) => {
+    process.stdin.once("data", (data) => resolve(data.toString().trim()));
+  });
+}

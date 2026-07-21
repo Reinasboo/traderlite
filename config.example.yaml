@@ -1,0 +1,50 @@
+telegram:
+  api_id: 1
+  api_hash: "set-via-env"
+  session: ""
+  groups:
+    - id: "@crypto_alpha_or_numeric_chat_id"
+      title: "Crypto Alpha"
+      enabled: true
+notifications:
+  telegram:
+    enabled: false
+    chat_id: ""
+database:
+  path: "./trader-lite.sqlite"
+gmgn:
+  path: "gmgn"
+  dry_run: true
+  wallet_address: ""
+  api_key_env: "GMGN_API_KEY"
+  private_key_env: "GMGN_PRIVATE_KEY"
+trade:
+  default_amount: "0.05 SOL"
+  default_slippage_bps: 500
+  default_priority_fee: "0.005 SOL"
+  default_delay_ms: 0
+  duplicate_window_seconds: 86400
+  exit_monitor_interval_ms: 5000
+  exit_strategy:
+    stop_loss_pct: -60
+    first_take_profit_multiple: 5
+    second_take_profit_multiple: 7
+    take_profit_sell_pct: 50
+    trailing_drawdown_pct: -50
+    momentum_take_profit_enabled: true
+    momentum_min_multiple: 5
+    momentum_negative_change_5m_pct: -15
+risk:
+  max_daily_trades: 25
+  max_open_positions: 10
+approved_accounts:
+  - username: "TraderOne"
+    enabled: true
+    profile:
+      amount: "0.05 SOL"
+      slippage_bps: 500
+      priority_fee: "0.01 SOL"
+      delay_ms: 0
+  - username: "TraderTwo"
+    enabled: true
+    profile: {}

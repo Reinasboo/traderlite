@@ -1,0 +1,64 @@
+export type Chain = "solana" | "ethereum" | "base" | "bsc";
+export type TradeStatus = "bought" | "sold" | "failed" | "rejected" | "skipped" | "duplicate";
+export type PositionStatus = "open" | "closed";
+export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "trailing_stop" | "momentum_take_profit";
+
+export interface DetectedToken {
+  chain: Chain;
+  contract: string;
+  source: "raw" | "pump.fun" | "gmgn" | "photon" | "dexscreener" | "birdeye";
+  original: string;
+}
+
+export interface TraderIdentity {
+  username?: string;
+  telegramId?: string;
+  displayName?: string;
+}
+
+export interface TradeIntent {
+  token: DetectedToken;
+  trader: TraderIdentity;
+  amount: string;
+  slippageBps: number;
+  priorityFee: string;
+  delayMs: number | "random";
+  messageId: string;
+  receivedAt: number;
+}
+
+export interface MarketSnapshot {
+  chain: Chain;
+  contract: string;
+  priceUsd: number;
+  liquidityUsd?: number;
+  marketCapUsd?: number;
+  volume5mUsd?: number;
+  volume1hUsd?: number;
+  priceChange5mPct?: number;
+  priceChange1hPct?: number;
+  sampledAt: number;
+}
+
+export interface Position {
+  id: number;
+  chain: Chain;
+  contract: string;
+  traderUsername?: string;
+  traderId?: string;
+  entryPriceUsd: number;
+  currentPriceUsd: number;
+  peakPriceUsd: number;
+  amount: string;
+  remainingPct: number;
+  status: PositionStatus;
+  entryTxHash?: string;
+  exitTxHash?: string;
+  pnlPct: number;
+  realizedPnlPct: number;
+  tp5Taken: boolean;
+  tp7Taken: boolean;
+  trailingActive: boolean;
+  openedAt: number;
+  closedAt?: number;
+}

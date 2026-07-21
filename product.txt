@@ -1,0 +1,310 @@
+Telegram Alpha Copy Trader
+Product Overview
+Telegram Alpha Copy Trader is an ultra-low-latency automated trading system that monitors specific Telegram groups in real time and instantly purchases tokens whenever approved accounts publish a contract address or supported token link.
+The product is designed for speed. From the moment an approved account sends a message, the system should detect it, extract the token address, validate it, and immediately execute a buy through the GMGN CLI with as little latency as possible.
+The system is intended to run continuously 24/7 on a VPS or cloud server.
+
+Core Objective
+The objective is simple:
+Buy every token posted by specific Telegram accounts faster than a human ever could.
+The system should minimize every unnecessary delay while remaining reliable and configurable.
+
+Technology Stack
+Backend:
+TypeScript
+Node.js
+Telegram
+GramJS (preferred) or Telethon equivalent if necessary
+Connect as a normal Telegram user using MTProto (not a Telegram Bot)
+Execution
+GMGN CLI
+Child Process or persistent execution layer
+Database
+SQLite initially
+Easy migration to PostgreSQL later
+Dashboard
+Next.js
+TailwindCSS
+shadcn/ui
+Deployment
+Docker
+Railway
+Render
+VPS
+
+Core Features
+1. Telegram Listener
+The application logs into a Telegram account using MTProto.
+It continuously listens for:
+New messages
+Edited messages (optional)
+Multiple Telegram groups
+Latency should be as close to real time as possible.
+
+2. Group Management
+Allow monitoring of multiple groups.
+Example
+Crypto Alpha
+Solana Calls
+Insider Room
+Launch Channel
+Each group can have different settings.
+
+3. Approved Account Whitelist
+Only messages from approved usernames should trigger buys.
+Example
+@TraderOne
+@WhaleAlpha
+@MoonCaller
+Messages from everyone else are ignored.
+Support
+Username
+Telegram User ID
+Display Name
+
+4. Contract Detection
+Automatically detect
+Solana addresses
+Pump.fun links
+GMGN links
+Photon links
+DexScreener links
+Birdeye links
+Raw contract addresses
+Normalize every format into
+Chain
+Contract Address
+No manual input should ever be required.
+
+5. Chain Detection
+Automatically determine
+Solana
+Ethereum
+Base
+BSC
+Future chains can be added easily.
+
+6. Instant Buy
+As soon as a valid contract is detected
+Execute the GMGN CLI.
+No confirmation.
+No prompts.
+No manual approval.
+Execution should happen immediately.
+
+7. Trading Profiles
+Different Telegram accounts can have different settings.
+Example
+Trader A
+Buy 1 SOL
+Trader B
+Buy 0.2 SOL
+Trader C
+Buy 5 SOL
+Each account has independent
+Trade amount
+Slippage
+Priority fee
+Delay
+Risk settings
+
+8. Buy Delay
+Support
+0 ms
+250 ms
+500 ms
+1 second
+Random delay
+Default should be zero.
+
+9. Duplicate Protection
+If multiple approved traders post the same contract
+Only buy once.
+Store
+Contract
+Time
+Transaction
+Wallet
+Ignore duplicate purchases.
+
+10. Position Database
+Store
+Contract
+Chain
+Entry Price
+Entry Time
+Wallet
+Amount Purchased
+Current Status
+Transaction Hash
+Current PnL (optional)
+
+11. Notifications
+After every action send
+Bought
+Failed
+Rejected
+Skipped
+Duplicate
+via Telegram.
+Future support
+Discord
+Slack
+Webhook
+
+Dashboard
+Create a modern dark dashboard.
+Pages
+Dashboard
+Show
+Bot Status
+Connected Telegram Account
+GMGN Status
+Wallet Balance
+Open Positions
+Today’s Trades
+Latency
+Recent Activity
+
+Groups
+View
+Connected Groups
+Add Group
+Remove Group
+Enable
+Disable
+
+Accounts
+Manage approved traders.
+Columns
+Username
+Telegram ID
+Enabled
+Buy Amount
+Slippage
+Delay
+Priority Fee
+
+Trades
+Table
+Time
+Trader
+Contract
+Chain
+Amount
+Status
+Transaction
+PnL
+Searchable
+Filterable
+
+Positions
+Open positions
+Entry Price
+Current Price
+PnL
+Wallet
+Time Held
+
+Logs
+Every event.
+Telegram Connected
+Message Received
+Address Parsed
+Trade Executed
+Trade Failed
+GMGN Error
+Everything searchable.
+
+Settings
+General
+Wallet
+GMGN Path
+RPC
+Notifications
+Database
+Theme
+
+Configuration
+Support YAML configuration.
+Example
+telegram
+session
+api_id
+api_hash
+groups
+approved_accounts
+wallet
+gmgn
+trade
+notifications
+database
+
+Risk Controls
+Optional settings.
+Maximum Market Cap
+Minimum Liquidity
+Maximum Position Size
+Blacklist Tokens
+Blacklist Developers
+Duplicate Protection
+Maximum Daily Trades
+Maximum Open Positions
+These should all be optional.
+
+Performance Requirements
+The system must prioritize speed.
+Target
+Telegram Message
+↓
+Message Received
+<100 ms
+↓
+Address Parsed
+<5 ms
+↓
+GMGN Execution Starts
+Immediately
+↓
+Transaction Submitted
+As fast as GMGN allows
+Avoid unnecessary async waits.
+Avoid polling.
+Keep persistent Telegram connections.
+Keep execution components warm where possible.
+
+Error Handling
+Handle
+Telegram disconnects
+RPC failures
+GMGN failures
+Network interruptions
+Duplicate messages
+Invalid addresses
+Restart automatically if connections are lost.
+
+Future Features
+Wallet copy trading
+Twitter/X monitoring
+Discord monitoring
+Farcaster monitoring
+Webhook signals
+AI confidence scoring
+Automatic Take Profit
+Trailing Stop Loss
+Portfolio analytics
+Backtesting
+Multi-wallet support
+Multi-chain expansion
+
+UI Style
+Professional.
+Dark theme.
+Inspired by Bloomberg Terminal, GMGN, and institutional trading dashboards.
+Minimal animations.
+Fast loading.
+Responsive.
+Keyboard shortcuts where appropriate.
+No unnecessary visual clutter.
+The application should feel like a professional trading terminal rather than a consumer app.
+

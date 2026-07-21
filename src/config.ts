@@ -1,0 +1,150 @@
+import { readFileSync } from "node:fs";
+import "dotenv/config";
+import YAML from "yaml";
+import { z } from "zod";
+
+const ProfileSchema = z.object({
+  amount: z.string().min(1),
+  slippage_bps: z.number().int().min(0).max(10_000),
+  priority_fee: z.string().min(1),
+  delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0)
+});
+
+const ConfigSchema = z.object({
+  telegram: z.object({
+    api_id: z.number().int().positive(),
+    api_hash: z.string().min(1),
+    session: z.string().default(""),
+    groups: z.array(z.object({
+      id: z.union([z.string(), z.number()]),
+      title: z.string().optional(),
+      enabled: z.boolean().default(true)
+    })).default([])
+  }),
+  notifications: z.object({
+    telegram: z.object({
+      enabled: z.boolean().default(false),
+      chat_id: z.union([z.string(), z.number()]).optional()
+    }).default({ enabled: false })
+  }).default({ telegram: { enabled: false } }),
+  database: z.object({
+    path: z.string().min(1).default("./trader-lite.sqlite")
+  }).default({ path: "./trader-lite.sqlite" }),
+  gmgn: z.object({
+    path: z.string().min(1).default("gmgn"),
+    dry_run: z.boolean().default(true),
+    wallet_address: z.string().optional(),
+    api_key_env: z.string().default("GMGN_API_KEY"),
+    private_key_env: z.string().default("GMGN_PRIVATE_KEY")
+  }),
+  trade: z.object({
+    default_amount: z.string().min(1),
+    default_slippage_bps: z.number().int().min(0).max(10_000),
+    default_priority_fee: z.string().min(1),
+    default_delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0),
+    duplicate_window_seconds: z.number().int().positive().default(86_400),
+    exit_monitor_interval_ms: z.number().int().positive().default(5000),
+    exit_strategy: z.object({
+      stop_loss_pct: z.number().max(0).default(-60),
+      first_take_profit_multiple: z.number().positive().default(5),
+      second_take_profit_multiple: z.number().positive().default(7),
+      take_profit_sell_pct: z.number().positive().max(100).default(50),
+      trailing_drawdown_pct: z.number().negative().default(-50),
+      momentum_take_profit_enabled: z.boolean().default(true),
+      momentum_min_multiple: z.number().positive().default(5),
+      momentum_negative_change_5m_pct: z.number().negative().default(-15)
+    }).default({
+      stop_loss_pct: -60,
+      first_take_profit_multiple: 5,
+      second_take_profit_multiple: 7,
+      take_profit_sell_pct: 50,
+      trailing_drawdown_pct: -50,
+      momentum_take_profit_enabled: true,
+      momentum_min_multiple: 5,
+      momentum_negative_change_5m_pct: -15
+    })
+  }),
+  risk: z.object({
+    max_market_cap: z.number().positive().optional(),
+    min_liquidity: z.number().positive().optional(),
+    max_position_size: z.string().optional(),
+    blacklist_tokens: z.array(z.string()).default([]),
+    blacklist_developers: z.array(z.string()).default([]),
+    max_daily_trades: z.number().int().positive().optional(),
+    max_open_positions: z.number().int().positive().optional()
+  }).default({ blacklist_tokens: [], blacklist_developers: [] }),
+  approved_accounts: z.array(z.object({
+    username: z.string().optional(),
+    telegram_id: z.union([z.string(), z.number()]).optional(),
+    display_name: z.string().optional(),
+    enabled: z.boolean().default(true),
+    profile: ProfileSchema.partial().default({})
+  })).default([])
+});
+
+export type AppConfig = z.infer<typeof ConfigSchema>;
+export type AccountProfile = z.infer<typeof ProfileSchema>;
+
+export function loadConfig(path = process.env.CONFIG_PATH ?? "config.example.yaml"): AppConfig {
+  const raw = process.env.CONFIG_YAML?.trim() ? process.env.CONFIG_YAML : readFileSync(path, "utf8");
+  return ConfigSchema.parse(applyEnvOverrides(YAML.parse(raw)));
+}
+
+export function profileForAccount(config: AppConfig, account: AppConfig["approved_accounts"][number]): AccountProfile {
+  return {
+    amount: account.profile.amount ?? config.trade.default_amount,
+    slippage_bps: account.profile.slippage_bps ?? config.trade.default_slippage_bps,
+    priority_fee: account.profile.priority_fee ?? config.trade.default_priority_fee,
+    delay_ms: account.profile.delay_ms ?? config.trade.default_delay_ms
+  };
+}
+
+function applyEnvOverrides(rawConfig: unknown): unknown {
+  const config = rawConfig && typeof rawConfig === "object" ? rawConfig as Record<string, unknown> : {};
+  const telegram = objectAt(config, "telegram");
+  const database = objectAt(config, "database");
+  const gmgn = objectAt(config, "gmgn");
+  const notifications = objectAt(config, "notifications");
+  const telegramNotifications = objectAt(notifications, "telegram");
+
+  setNumber(telegram, "api_id", process.env.TELEGRAM_API_ID);
+  setString(telegram, "api_hash", process.env.TELEGRAM_API_HASH);
+  setString(telegram, "session", process.env.TELEGRAM_SESSION);
+  setString(database, "path", process.env.DATABASE_PATH);
+  setString(gmgn, "path", process.env.GMGN_CLI_PATH);
+  setBoolean(gmgn, "dry_run", process.env.GMGN_DRY_RUN);
+  setString(gmgn, "wallet_address", process.env.GMGN_WALLET_ADDRESS);
+  setBoolean(telegramNotifications, "enabled", process.env.NOTIFY_TELEGRAM_ENABLED);
+  setString(telegramNotifications, "chat_id", process.env.NOTIFY_TELEGRAM_CHAT_ID);
+
+  return config;
+}
+
+function objectAt(parent: Record<string, unknown>, key: string): Record<string, unknown> {
+  const current = parent[key];
+  if (current && typeof current === "object" && !Array.isArray(current)) {
+    return current as Record<string, unknown>;
+  }
+
+  const next: Record<string, unknown> = {};
+  parent[key] = next;
+  return next;
+}
+
+function setString(target: Record<string, unknown>, key: string, value: string | undefined): void {
+  if (value !== undefined && value.trim() !== "") {
+    target[key] = value;
+  }
+}
+
+function setNumber(target: Record<string, unknown>, key: string, value: string | undefined): void {
+  if (value !== undefined && value.trim() !== "") {
+    target[key] = Number(value);
+  }
+}
+
+function setBoolean(target: Record<string, unknown>, key: string, value: string | undefined): void {
+  if (value !== undefined && value.trim() !== "") {
+    target[key] = ["1", "true", "yes", "on"].includes(value.toLowerCase());
+  }
+}
