@@ -24,6 +24,7 @@ The default config uses:
 - `GMGN_DRY_RUN=true`
 - `0.05 SOL` buy size
 - `500` slippage bps
+- `0.002 SOL` Solana priority fee
 - duplicate protection enabled
 - read-only dashboard
 
@@ -122,7 +123,7 @@ approved_accounts:
     profile:
       amount: "0.05 SOL"
       slippage_bps: 500
-      priority_fee: "0.01 SOL"
+      priority_fee: "0.002 SOL"
       delay_ms: 0
   - username: "TraderTwo"
     enabled: true
@@ -205,6 +206,7 @@ The repository includes `railway.toml`.
 Set Railway environment variables from `.env`, especially:
 
 - `CONFIG_YAML` with the contents of your private YAML config, or `CONFIG_PATH=config.yaml` if you provide a mounted/generated config file
+- `DATABASE_PATH` set to a persistent volume path such as `/data/trader-lite.sqlite`
 - `TELEGRAM_API_ID`
 - `TELEGRAM_API_HASH`
 - `TELEGRAM_SESSION`
@@ -222,3 +224,5 @@ npm start
 ```
 
 which starts both the read-only dashboard and the Telegram worker.
+
+For production duplicate protection and trade history, attach a Railway volume and mount it at `/data`.

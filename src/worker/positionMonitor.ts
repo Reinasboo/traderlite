@@ -11,9 +11,10 @@ export function startPositionMonitor(
   gmgn: GmgnExecutor,
   logger: pino.Logger
 ): NodeJS.Timeout {
+  const activeExits = new Set<number>();
   const run = async () => {
     const positions = db.openPositions();
-    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, position)));
+    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, activeExits, position)));
   };
 
   void run();
@@ -27,8 +28,13 @@ async function evaluatePosition(
   db: TraderDatabase,
   gmgn: GmgnExecutor,
   logger: pino.Logger,
+  activeExits: Set<number>,
   position: Position
 ): Promise<void> {
+  if (activeExits.has(position.id)) {
+    return;
+  }
+
   const market = await gmgn.tokenSnapshot(position.chain, position.contract);
   if (!market) {
     db.logEvent("price_snapshot_missing", { positionId: position.id, contract: position.contract });
@@ -43,6 +49,7 @@ async function evaluatePosition(
     return;
   }
 
+  activeExits.add(position.id);
   try {
     db.logEvent("exit_execution_started", {
       positionId: position.id,
@@ -58,5 +65,7 @@ async function evaluatePosition(
     db.recordExit(refreshed, decision.reason, decision.sellPct, undefined, message);
     db.logEvent("exit_failed", { positionId: position.id, reason: decision.reason, error: message });
     logger.error({ positionId: position.id, error: message }, "exit failed");
+  } finally {
+    activeExits.delete(position.id);
   }
 }

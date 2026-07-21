@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AppConfig } from "../src/config.js";
+import { profileForAccount, type AppConfig } from "../src/config.js";
 import { findApprovedAccount } from "../src/worker/accounts.js";
 
 const config = {
@@ -21,5 +21,19 @@ describe("findApprovedAccount", () => {
 
   it("ignores disabled accounts", () => {
     expect(findApprovedAccount(config, { displayName: "Whale Alpha" })).toBeNull();
+  });
+
+  it("inherits the configured 0.002 SOL priority fee for account profiles", () => {
+    const fullConfig = {
+      trade: {
+        default_amount: "0.05 SOL",
+        default_slippage_bps: 500,
+        default_priority_fee: "0.002 SOL",
+        default_delay_ms: 0
+      },
+      approved_accounts: [{ username: "TraderOne", enabled: true, profile: {} }]
+    } as AppConfig;
+
+    expect(profileForAccount(fullConfig, fullConfig.approved_accounts[0]).priority_fee).toBe("0.002 SOL");
   });
 });
