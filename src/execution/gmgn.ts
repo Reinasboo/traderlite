@@ -56,6 +56,7 @@ export class GmgnExecutor {
     appendPriorityArgs(args, intent.token.chain, intent.priorityFee);
     appendAntiMev(args, intent.token.chain);
     appendExitConditionOrders(args, this.options);
+    appendConditionOrderFeeArgs(args, intent.token.chain, intent.priorityFee, this.options);
     appendAutomationConfirmation(args, this.options);
 
     return this.executeSwap(args, swapParamsForBuy(intent, walletForRun(this.options), input.address, toSmallestUnit(intent.amount, input.decimals), this.options));
@@ -383,6 +384,12 @@ function appendPriorityArgs(args: string[], chain: string, priorityFee: string):
   }
 }
 
+function appendConditionOrderFeeArgs(args: string[], chain: string, priorityFee: string, options: GmgnExecutorOptions): void {
+  if (chain === "solana" && options.attachExitOrders) {
+    args.push("--tip-fee", priorityFee.replace(/\s*SOL$/i, ""));
+  }
+}
+
 function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: string, amount: string, options: GmgnExecutorOptions): Record<string, unknown> {
   const conditionOrders = buildExitConditionOrders(options);
   return {
@@ -394,7 +401,10 @@ function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: 
     slippage: Math.ceil(intent.slippageBps / 100),
     is_anti_mev: intent.token.chain !== "base",
     ...(conditionOrders ? { condition_orders: conditionOrders, sell_ratio_type: "hold_amount" } : {}),
-    ...(intent.token.chain === "solana" ? { priority_fee: intent.priorityFee.replace(/\s*SOL$/i, "") } : {})
+    ...(intent.token.chain === "solana" ? {
+      priority_fee: intent.priorityFee.replace(/\s*SOL$/i, ""),
+      ...(conditionOrders ? { tip_fee: intent.priorityFee.replace(/\s*SOL$/i, "") } : {})
+    } : {})
   };
 }
 

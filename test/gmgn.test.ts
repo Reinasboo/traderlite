@@ -45,6 +45,7 @@ describe("GmgnExecutor", () => {
     expect(result.confirmed).toBe(true);
     expect(result.status).toBe("dry-run");
     expect(result.stdout).toContain("--priority-fee 0.002");
+    expect(result.stdout).toContain("--tip-fee 0.002");
     expect(result.stdout).toContain("--condition-orders");
     expect(result.stdout).toContain("\"price_scale\":\"400\"");
     expect(result.stdout).toContain("\"price_scale\":\"600\"");
