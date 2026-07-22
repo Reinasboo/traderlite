@@ -32,6 +32,8 @@ export interface ExecutionResult {
   inputAmount?: string;
   outputAmount?: string;
   outputToken?: string;
+  inputTokenDecimals?: number;
+  outputTokenDecimals?: number;
   raw?: unknown;
   confirmationMs?: number;
   stdout: string;
@@ -274,7 +276,9 @@ function normalizeExecution(result: ExecutionResult): ExecutionResult {
     fillPriceUsd: numberFrom(report.price_usd ?? data.price_usd) ?? result.fillPriceUsd ?? extractFillPrice(result.stdout),
     inputAmount: stringFrom(report.input_amount),
     outputAmount: stringFrom(report.output_amount),
-    outputToken: stringFrom(report.output_token)
+    outputToken: stringFrom(report.output_token),
+    inputTokenDecimals: numberFrom(report.input_token_decimals),
+    outputTokenDecimals: numberFrom(report.output_token_decimals)
   };
 }
 

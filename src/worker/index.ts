@@ -127,7 +127,8 @@ const client = await startTelegramListener(config, async (message) => {
         continue;
       }
 
-      const positionId = db.openPosition(intent, entryPrice, result.txHash);
+      const tokenQuantity = tokenQuantityFromBuyResult(result.outputToken, result.outputAmount, result.outputTokenDecimals, token.contract);
+      const positionId = db.openPosition(intent, entryPrice, result.txHash, tokenQuantity);
       const timings = {
         telegramToHandlerMs: handlerStartedAt - message.receivedAt,
         parseMs: parsedAt - handlerStartedAt,
@@ -149,6 +150,7 @@ const client = await startTelegramListener(config, async (message) => {
         receipt: {
           inputAmount: result.inputAmount,
           outputAmount: result.outputAmount,
+          outputTokenDecimals: result.outputTokenDecimals,
           outputToken: result.outputToken,
           tokenBalance
         },
@@ -193,3 +195,11 @@ await notifier.send("Trader Lite Connected", {
   groups: config.telegram.groups.filter((group) => group.enabled).length,
   approved_accounts: config.approved_accounts.filter((account) => account.enabled).length
 });
+
+function tokenQuantityFromBuyResult(outputToken: string | undefined, outputAmount: string | undefined, outputTokenDecimals: number | undefined, contract: string): number | undefined {
+  if (!outputAmount || outputTokenDecimals === undefined || outputToken !== contract) {
+    return undefined;
+  }
+
+  return Number(outputAmount) / 10 ** outputTokenDecimals;
+}

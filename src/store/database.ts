@@ -87,13 +87,15 @@ export class TraderDatabase {
     return Number(result.lastInsertRowid);
   }
 
-  openPosition(intent: TradeIntent, entryPriceUsd: number, txHash?: string): number {
+  openPosition(intent: TradeIntent, entryPriceUsd: number, txHash?: string, tokenQuantity?: number): number {
+    const investmentUsd = tokenQuantity !== undefined ? entryPriceUsd * tokenQuantity : undefined;
     const result = this.db.prepare(`
       insert into positions (
         chain, contract, trader_username, trader_id, entry_price_usd, current_price_usd,
-        peak_price_usd, amount, remaining_pct, status, entry_tx_hash, pnl_pct,
-        realized_pnl_pct, tp5_taken, tp7_taken, trailing_active, opened_at
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, 0, ?)
+        peak_price_usd, amount, token_quantity, investment_usd, remaining_pct, status,
+        entry_tx_hash, pnl_pct, pnl_usd, realized_pnl_pct, realized_pnl_usd,
+        tp5_taken, tp7_taken, trailing_active, opened_at
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, 0, 0, 0, ?)
     `).run(
       intent.token.chain,
       intent.token.contract,
@@ -103,6 +105,8 @@ export class TraderDatabase {
       entryPriceUsd,
       entryPriceUsd,
       intent.amount,
+      tokenQuantity ?? null,
+      investmentUsd ?? null,
       txHash ?? null,
       Date.now()
     );
@@ -118,11 +122,14 @@ export class TraderDatabase {
   updateMarketSnapshot(position: Position, market: MarketSnapshot): void {
     const peakPrice = Math.max(position.peakPriceUsd, market.priceUsd);
     const pnlPct = ((market.priceUsd - position.entryPriceUsd) / position.entryPriceUsd) * 100;
+    const pnlUsd = position.tokenQuantity !== undefined
+      ? (market.priceUsd - position.entryPriceUsd) * position.tokenQuantity * (position.remainingPct / 100)
+      : undefined;
     this.db.prepare(`
       update positions
-      set current_price_usd = ?, peak_price_usd = ?, pnl_pct = ?, updated_at = ?
+      set current_price_usd = ?, peak_price_usd = ?, pnl_pct = ?, pnl_usd = ?, updated_at = ?
       where id = ?
-    `).run(market.priceUsd, peakPrice, pnlPct, Date.now(), position.id);
+    `).run(market.priceUsd, peakPrice, pnlPct, pnlUsd ?? null, Date.now(), position.id);
 
     this.db.prepare(`
       insert into price_snapshots (
@@ -149,6 +156,7 @@ export class TraderDatabase {
     const remainingPct = error ? position.remainingPct : Math.max(0, position.remainingPct - actualSellPct);
     const closed = !error && remainingPct <= 0.0001;
     const realizedPnlPct = position.realizedPnlPct + (position.pnlPct * (actualSellPct / 100));
+    const realizedPnlUsd = (position.realizedPnlUsd ?? 0) + ((position.pnlUsd ?? 0) * (actualSellPct / Math.max(position.remainingPct, 1)));
 
     this.db.prepare(`
       insert into exits (position_id, reason, sell_pct, tx_hash, error, created_at)
@@ -164,6 +172,8 @@ export class TraderDatabase {
           exit_tx_hash = coalesce(?, exit_tx_hash),
           closed_at = case when ? then ? else closed_at end,
           realized_pnl_pct = ?,
+          realized_pnl_usd = ?,
+          pnl_usd = case when ? then 0 else pnl_usd end,
           tp5_taken = case when ? = 'take_profit_5x' then 1 else tp5_taken end,
           tp7_taken = case when ? = 'take_profit_7x' then 1 else tp7_taken end,
           trailing_active = case when ? = 'take_profit_5x' then 1 else trailing_active end,
@@ -176,6 +186,8 @@ export class TraderDatabase {
       closed ? 1 : 0,
       Date.now(),
       realizedPnlPct,
+      realizedPnlUsd,
+      closed ? 1 : 0,
       reason,
       reason,
       reason,
@@ -189,6 +201,7 @@ export class TraderDatabase {
     openPositions: number;
     closedPositions: number;
     realizedPnlPct: number;
+    realizedPnlUsd: number;
     open: Position[];
     closed: Position[];
     trades: DbTrade[];
@@ -201,12 +214,13 @@ export class TraderDatabase {
     const openPositions = this.db.prepare("select count(*) as count from positions where status = 'open'").get() as { count: number };
     const closedPositions = this.db.prepare("select count(*) as count from positions where status = 'closed'").get() as { count: number };
     const realizedPnl = this.db.prepare("select coalesce(sum(realized_pnl_pct), 0) as value from positions").get() as { value: number };
+    const realizedPnlUsd = this.db.prepare("select coalesce(sum(realized_pnl_usd), 0) as value from positions").get() as { value: number };
     const open = (this.db.prepare("select * from positions where status = 'open' order by pnl_pct desc").all() as DbPosition[]).map(positionFromRow);
     const closed = (this.db.prepare("select * from positions where status = 'closed' order by closed_at desc limit 100").all() as DbPosition[]).map(positionFromRow);
     const trades = this.db.prepare("select * from trades order by created_at desc limit 100").all() as DbTrade[];
     const exits = this.db.prepare("select * from exits order by created_at desc limit 100").all() as DbExit[];
     const events = this.db.prepare("select type, payload_json, created_at from events order by created_at desc limit 50").all() as Array<{ type: string; payload_json: string; created_at: number }>;
-    return { todayTrades: todayTrades.count, openPositions: openPositions.count, closedPositions: closedPositions.count, realizedPnlPct: realizedPnl.value, open, closed, trades, exits, events };
+    return { todayTrades: todayTrades.count, openPositions: openPositions.count, closedPositions: closedPositions.count, realizedPnlPct: realizedPnl.value, realizedPnlUsd: realizedPnlUsd.value, open, closed, trades, exits, events };
   }
 
   private migrate(): void {
@@ -261,12 +275,16 @@ export class TraderDatabase {
         current_price_usd real not null,
         peak_price_usd real not null,
         amount text not null,
+        token_quantity real,
+        investment_usd real,
         remaining_pct real not null,
         status text not null,
         entry_tx_hash text,
         exit_tx_hash text,
         pnl_pct real not null default 0,
+        pnl_usd real,
         realized_pnl_pct real not null default 0,
+        realized_pnl_usd real not null default 0,
         tp5_taken integer not null default 0,
         tp7_taken integer not null default 0,
         trailing_active integer not null default 0,
@@ -302,6 +320,11 @@ export class TraderDatabase {
         created_at integer not null
       );
     `);
+
+    addColumnIfMissing(this.db, "positions", "token_quantity", "real");
+    addColumnIfMissing(this.db, "positions", "investment_usd", "real");
+    addColumnIfMissing(this.db, "positions", "pnl_usd", "real");
+    addColumnIfMissing(this.db, "positions", "realized_pnl_usd", "real not null default 0");
   }
 }
 
@@ -315,12 +338,16 @@ interface DbPosition {
   current_price_usd: number;
   peak_price_usd: number;
   amount: string;
+  token_quantity: number | null;
+  investment_usd: number | null;
   remaining_pct: number;
   status: Position["status"];
   entry_tx_hash: string | null;
   exit_tx_hash: string | null;
   pnl_pct: number;
+  pnl_usd: number | null;
   realized_pnl_pct: number;
+  realized_pnl_usd: number;
   tp5_taken: number;
   tp7_taken: number;
   trailing_active: number;
@@ -362,16 +389,29 @@ function positionFromRow(row: DbPosition): Position {
     currentPriceUsd: row.current_price_usd,
     peakPriceUsd: row.peak_price_usd,
     amount: row.amount,
+    tokenQuantity: row.token_quantity ?? undefined,
+    investmentUsd: row.investment_usd ?? undefined,
     remainingPct: row.remaining_pct,
     status: row.status,
     entryTxHash: row.entry_tx_hash ?? undefined,
     exitTxHash: row.exit_tx_hash ?? undefined,
     pnlPct: row.pnl_pct,
+    pnlUsd: row.pnl_usd ?? undefined,
     realizedPnlPct: row.realized_pnl_pct,
+    realizedPnlUsd: row.realized_pnl_usd,
     tp5Taken: Boolean(row.tp5_taken),
     tp7Taken: Boolean(row.tp7_taken),
     trailingActive: Boolean(row.trailing_active),
     openedAt: row.opened_at,
     closedAt: row.closed_at ?? undefined
   };
+}
+
+function addColumnIfMissing(db: Database.Database, table: string, column: string, definition: string): void {
+  const columns = db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>;
+  if (columns.some((entry) => entry.name === column)) {
+    return;
+  }
+
+  db.exec(`alter table ${table} add column ${column} ${definition}`);
 }

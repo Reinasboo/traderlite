@@ -50,12 +50,16 @@ export interface Position {
   currentPriceUsd: number;
   peakPriceUsd: number;
   amount: string;
+  tokenQuantity?: number;
+  investmentUsd?: number;
   remainingPct: number;
   status: PositionStatus;
   entryTxHash?: string;
   exitTxHash?: string;
   pnlPct: number;
+  pnlUsd?: number;
   realizedPnlPct: number;
+  realizedPnlUsd?: number;
   tp5Taken: boolean;
   tp7Taken: boolean;
   trailingActive: boolean;

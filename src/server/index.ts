@@ -159,11 +159,12 @@ const dashboardHtml = String.raw`<!doctype html>
     const short = (value) => !value ? "-" : String(value).length > 16 ? String(value).slice(0,7) + "..." + String(value).slice(-6) : String(value);
     const time = (value) => value ? new Date(value).toLocaleTimeString() : "-";
     const money = (value) => Number(value || 0) >= 1 ? "$" + Number(value).toFixed(4) : "$" + Number(value || 0).toPrecision(4);
+    const pnl = (usd, pct) => (usd === null || usd === undefined || Number.isNaN(Number(usd)) ? "-" : money(usd)) + " / " + Number(pct || 0).toFixed(1) + "%";
     function metric(label, value, meta, cls = "") { return '<div class="metric"><div class="label">' + esc(label) + '</div><div class="value ' + cls + '">' + esc(value) + '</div><div class="muted">' + esc(meta) + '</div></div>'; }
     function positions(rows, empty) {
       if (!rows.length) return '<div class="empty">' + esc(empty) + '</div>';
       return '<table><thead><tr><th>Token</th><th>Trader</th><th>Entry</th><th>Current</th><th>PnL</th><th>Remaining</th><th>Plan</th><th>Opened</th></tr></thead><tbody>' + rows.map(p =>
-        '<tr><td>' + esc(short(p.contract)) + '</td><td>' + esc(p.traderUsername || '-') + '</td><td>' + esc(money(p.entryPriceUsd)) + '</td><td>' + esc(money(p.currentPriceUsd)) + '</td><td class="' + (p.pnlPct >= 0 ? 'green' : 'red') + '">' + esc(Number(p.pnlPct).toFixed(1)) + '%</td><td>' + esc(Number(p.remainingPct).toFixed(1)) + '%</td><td class="muted">' + esc((p.tp5Taken ? '5x done' : '5x pending') + ' / ' + (p.tp7Taken ? '7x done' : '7x pending') + ' / ' + (p.trailingActive ? 'trail on' : 'trail off')) + '</td><td>' + esc(time(p.openedAt)) + '</td></tr>'
+        '<tr><td>' + esc(short(p.contract)) + '</td><td>' + esc(p.traderUsername || '-') + '</td><td>' + esc(money(p.entryPriceUsd)) + '</td><td>' + esc(money(p.currentPriceUsd)) + '</td><td class="' + (p.pnlPct >= 0 ? 'green' : 'red') + '">' + esc(pnl(p.status === 'closed' ? p.realizedPnlUsd : p.pnlUsd, p.status === 'closed' ? p.realizedPnlPct : p.pnlPct)) + '</td><td>' + esc(Number(p.remainingPct).toFixed(1)) + '%</td><td class="muted">' + esc((p.tp5Taken ? '5x done' : '5x pending') + ' / ' + (p.tp7Taken ? '7x done' : '7x pending') + ' / ' + (p.trailingActive ? 'trail on' : 'trail off')) + '</td><td>' + esc(time(p.openedAt)) + '</td></tr>'
       ).join('') + '</tbody></table>';
     }
     function compact(rows, columns) {
@@ -184,6 +185,7 @@ const dashboardHtml = String.raw`<!doctype html>
         const res = await fetch('/api/monitor', { cache: 'no-store' });
         const data = await res.json();
         const openPnl = (data.open || []).reduce((sum, p) => sum + Number(p.pnlPct || 0), 0);
+        const openPnlUsd = (data.open || []).reduce((sum, p) => sum + Number(p.pnlUsd || 0), 0);
         $('status').textContent = 'Monitor Live';
         $('metrics').innerHTML = [
           metric('Mode', data.bot.mode, 'GMGN execution'),
@@ -192,8 +194,8 @@ const dashboardHtml = String.raw`<!doctype html>
           metric('Today', data.todayTrades, 'trade records'),
           metric('Open', data.openPositions, 'active positions'),
           metric('Closed', data.closedPositions, 'closed positions'),
-          metric('Open PnL', openPnl.toFixed(1) + '%', 'sum of open PnL', openPnl >= 0 ? 'green' : 'red'),
-          metric('Realized', Number(data.realizedPnlPct || 0).toFixed(1) + '%', 'tracked realized PnL')
+          metric('Open PnL', money(openPnlUsd), openPnl.toFixed(1) + '% open', openPnl >= 0 ? 'green' : 'red'),
+          metric('Realized', money(data.realizedPnlUsd || 0), Number(data.realizedPnlPct || 0).toFixed(1) + '% realized')
         ].join('');
         $('open').innerHTML = positions(data.open || [], 'No open positions.');
         $('closed').innerHTML = positions(data.closed || [], 'No closed positions.');
