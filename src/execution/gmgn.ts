@@ -12,6 +12,7 @@ export interface GmgnExecutorOptions {
   apiHost: string;
   orderPollAttempts: number;
   orderPollIntervalMs: number;
+  defaultSlippageBps: number;
   attachExitOrders: boolean;
   exitStrategy: {
     stop_loss_pct: number;
@@ -71,6 +72,7 @@ export class GmgnExecutor {
       "--input-token", position.contract,
       "--output-token", output.address,
       "--percent", String(sellPct),
+      "--slippage", slippagePct(this.options.defaultSlippageBps),
       "--raw"
     ];
 
@@ -78,7 +80,7 @@ export class GmgnExecutor {
     appendAutomationConfirmation(args, this.options);
 
     void reason;
-    return this.executeSwap(args, swapParamsForSell(position, walletForRun(this.options), output.address, sellPct));
+    return this.executeSwap(args, swapParamsForSell(position, walletForRun(this.options), output.address, sellPct, this.options));
   }
 
   async tokenSnapshot(chain: string, contract: string): Promise<MarketSnapshot | null> {
@@ -398,7 +400,7 @@ function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: 
     input_token: inputToken,
     output_token: intent.token.contract,
     input_amount: amount,
-    slippage: Math.ceil(intent.slippageBps / 100),
+    slippage: Number(slippagePct(intent.slippageBps)),
     is_anti_mev: intent.token.chain !== "base",
     ...(conditionOrders ? { condition_orders: conditionOrders, sell_ratio_type: "hold_amount" } : {}),
     ...(intent.token.chain === "solana" ? {
@@ -441,7 +443,7 @@ function percentString(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-function swapParamsForSell(position: Position, fromAddress: string, outputToken: string, sellPct: number): Record<string, unknown> {
+function swapParamsForSell(position: Position, fromAddress: string, outputToken: string, sellPct: number, options: GmgnExecutorOptions): Record<string, unknown> {
   return {
     chain: toGmgnChain(position.chain),
     from_address: fromAddress,
@@ -449,8 +451,13 @@ function swapParamsForSell(position: Position, fromAddress: string, outputToken:
     output_token: outputToken,
     input_amount: "0",
     input_amount_bps: String(Math.round(sellPct * 100)),
+    slippage: Number(slippagePct(options.defaultSlippageBps)),
     is_anti_mev: position.chain !== "base"
   };
+}
+
+function slippagePct(slippageBps: number): string {
+  return String(Math.ceil(slippageBps / 100));
 }
 
 function currencyForChain(chain: string): { address: string; decimals: number } {

@@ -24,6 +24,7 @@ const gmgn = new GmgnExecutor({
   apiHost: config.gmgn.api_host,
   orderPollAttempts: config.gmgn.order_poll_attempts,
   orderPollIntervalMs: config.gmgn.order_poll_interval_ms,
+  defaultSlippageBps: config.trade.default_slippage_bps,
   attachExitOrders: config.gmgn.attach_exit_orders,
   exitStrategy: config.trade.exit_strategy
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { assertGmgnSigningKey, GmgnExecutor, normalizeGmgnPrivateKey } from "../src/execution/gmgn.js";
-import type { TradeIntent } from "../src/domain.js";
+import type { Position, TradeIntent } from "../src/domain.js";
 
 describe("GmgnExecutor", () => {
   it("returns a confirmed dry-run buy receipt", async () => {
@@ -15,6 +15,7 @@ describe("GmgnExecutor", () => {
       apiHost: "https://openapi.gmgn.ai",
       orderPollAttempts: 0,
       orderPollIntervalMs: 1,
+      defaultSlippageBps: 500,
       attachExitOrders: true,
       exitStrategy: {
         stop_loss_pct: -60,
@@ -53,6 +54,52 @@ describe("GmgnExecutor", () => {
     expect(result.stdout).toContain("\"order_type\":\"profit_stop_trace\"");
     expect(result.stdout).toContain("--sell-ratio-type hold_amount");
     expect(result.stdout).not.toContain("--yes");
+  });
+
+  it("includes slippage on dry-run sell exits", async () => {
+    const gmgn = new GmgnExecutor({
+      path: "gmgn-cli",
+      dryRun: true,
+      walletAddress: "dry-run-wallet",
+      apiKeyEnv: "GMGN_API_KEY",
+      privateKeyEnv: "GMGN_PRIVATE_KEY",
+      executionMode: "cli",
+      apiHost: "https://openapi.gmgn.ai",
+      orderPollAttempts: 0,
+      orderPollIntervalMs: 1,
+      defaultSlippageBps: 500,
+      attachExitOrders: true,
+      exitStrategy: {
+        stop_loss_pct: -60,
+        first_take_profit_multiple: 5,
+        second_take_profit_multiple: 7,
+        take_profit_sell_pct: 50,
+        trailing_drawdown_pct: -50
+      }
+    });
+    const position: Position = {
+      id: 3,
+      chain: "solana",
+      contract: "4Nd1mY2WED5Mwwq8oHba7ioLcz3nE5aQHhYw8zDGpump",
+      entryPriceUsd: 0.001,
+      currentPriceUsd: 0.005,
+      peakPriceUsd: 0.005,
+      amount: "0.05 SOL",
+      remainingPct: 100,
+      status: "open",
+      pnlPct: 400,
+      realizedPnlPct: 0,
+      tp5Taken: false,
+      tp7Taken: false,
+      trailingActive: false,
+      openedAt: Date.now()
+    };
+
+    const result = await gmgn.sell(position, 50, "take_profit_5x");
+
+    expect(result.confirmed).toBe(true);
+    expect(result.stdout).toContain("--percent 50");
+    expect(result.stdout).toContain("--slippage 5");
   });
 
   it("rejects missing GMGN signing keys", () => {
