@@ -6,6 +6,10 @@ export function isManuallyClosed(balanceResponse: unknown): boolean {
 }
 
 export function extractTokenBalance(value: unknown): number | undefined {
+  if (Array.isArray(value)) {
+    return value.length === 1 ? extractTokenBalance(value[0]) : undefined;
+  }
+
   const root = objectFrom(value);
   const data = objectFrom(root.data ?? root);
   const candidates = [
@@ -17,7 +21,9 @@ export function extractTokenBalance(value: unknown): number | undefined {
     data.uiAmount,
     data.quantity,
     data.holding_amount,
-    data.holdingAmount
+    data.holdingAmount,
+    data.tokenAmount,
+    data.token_amount
   ];
 
   for (const candidate of candidates) {
@@ -26,14 +32,24 @@ export function extractTokenBalance(value: unknown): number | undefined {
   }
 
   const raw = numberFrom(data.raw_amount ?? data.rawAmount ?? data.amount_raw ?? data.amountRaw);
-  const decimals = numberFrom(data.decimals ?? data.token_decimals ?? data.tokenDecimals);
+  const decimals = numberFrom(data.decimals ?? data.decimal ?? data.token_decimals ?? data.tokenDecimals);
   if (raw !== undefined && decimals !== undefined) {
     return raw / 10 ** decimals;
   }
 
-  const list = Array.isArray(data.list) ? data.list : Array.isArray(data.tokens) ? data.tokens : undefined;
+  const list = firstArray(data, ["list", "tokens", "balances", "holdings", "items"]);
   if (list?.length === 1) {
     return extractTokenBalance(list[0]);
+  }
+
+  return undefined;
+}
+
+function firstArray(object: Record<string, unknown>, keys: string[]): unknown[] | undefined {
+  for (const key of keys) {
+    if (Array.isArray(object[key])) {
+      return object[key] as unknown[];
+    }
   }
 
   return undefined;

@@ -20,4 +20,17 @@ describe("manual close detection", () => {
   it("extracts single-item list balances", () => {
     expect(extractTokenBalance({ data: { list: [{ amount: "0" }] } })).toBe(0);
   });
+
+  it("detects GMGN portfolio token-balance zero balances", () => {
+    expect(isManuallyClosed({
+      balances: [{
+        wallet_address: "wallet",
+        token_address: "token",
+        balance: "0",
+        decimal: 0,
+        height: 434414405,
+        tx_index: 0
+      }]
+    })).toBe(true);
+  });
 });
