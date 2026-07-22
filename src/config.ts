@@ -75,7 +75,6 @@ const ConfigSchema = z.object({
     })
   }),
   risk: z.object({
-    max_market_cap: z.number().positive().default(2_000_000),
     min_liquidity: z.number().positive().optional(),
     max_position_size: z.string().optional(),
     blacklist_tokens: z.array(z.string()).default([]),
@@ -116,7 +115,6 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   const dashboard = objectAt(config, "dashboard");
   const database = objectAt(config, "database");
   const gmgn = objectAt(config, "gmgn");
-  const risk = objectAt(config, "risk");
   const notifications = objectAt(config, "notifications");
   const telegramNotifications = objectAt(notifications, "telegram");
 
@@ -135,7 +133,6 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   setNumber(gmgn, "order_poll_attempts", process.env.GMGN_ORDER_POLL_ATTEMPTS);
   setNumber(gmgn, "order_poll_interval_ms", process.env.GMGN_ORDER_POLL_INTERVAL_MS);
   setBoolean(gmgn, "attach_exit_orders", process.env.GMGN_ATTACH_EXIT_ORDERS);
-  setNumber(risk, "max_market_cap", process.env.RISK_MAX_MARKET_CAP);
   setBoolean(telegramNotifications, "enabled", process.env.NOTIFY_TELEGRAM_ENABLED);
   setString(telegramNotifications, "chat_id", process.env.NOTIFY_TELEGRAM_CHAT_ID);
 

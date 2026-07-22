@@ -47,7 +47,6 @@ trade:
     momentum_min_multiple: 5
     momentum_negative_change_5m_pct: -15
 risk:
-  max_market_cap: 2000000
   max_daily_trades: 25
   max_open_positions: 10
 approved_accounts:

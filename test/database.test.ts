@@ -47,7 +47,7 @@ describe("TraderDatabase token reservations", () => {
     try {
       db = new TraderDatabase(join(dir, "test.sqlite"));
       expect(db.reserveToken(token, "1")).toBe(true);
-      db.markTokenReservation(token, "rejected", undefined, "Market cap too high.");
+      db.markTokenReservation(token, "rejected", undefined, "Risk rejected.");
       expect(db.reserveToken(token, "2")).toBe(false);
     } finally {
       db?.close();

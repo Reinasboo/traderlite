@@ -74,8 +74,6 @@ GMGN_ORDER_POLL_ATTEMPTS=3
 GMGN_ORDER_POLL_INTERVAL_MS=5000
 GMGN_ATTACH_EXIT_ORDERS=true
 
-RISK_MAX_MARKET_CAP=2000000
-
 NOTIFY_TELEGRAM_ENABLED=false
 NOTIFY_TELEGRAM_CHAT_ID=
 ```
@@ -201,14 +199,6 @@ The GMGN orders are the hard execution backup. The local monitor remains respons
 
 ## Risk Rules
 
-Before any buy is reserved or submitted, the worker fetches a GMGN market snapshot. Tokens above `risk.max_market_cap` are rejected. The default cap is `$2,000,000`, and it can be overridden with:
-
-```env
-RISK_MAX_MARKET_CAP=2000000
-```
-
-Market-cap checks fail closed: if GMGN cannot return a market snapshot or the snapshot does not include market cap, the buy is rejected.
-
 Duplicate protection is permanent per `(chain, contract)`. Once a token has been seen and reserved, later posts of that same token are blocked even if the first attempt failed or was rejected.
 
 ## Live Trading
@@ -293,7 +283,6 @@ Set Railway environment variables from `.env`, especially:
 - `GMGN_ORDER_POLL_ATTEMPTS`
 - `GMGN_ORDER_POLL_INTERVAL_MS`
 - `GMGN_ATTACH_EXIT_ORDERS`
-- `RISK_MAX_MARKET_CAP`
 - `DASHBOARD_AUTH_ENABLED`
 - `DASHBOARD_USERNAME`
 - `DASHBOARD_PASSWORD`
