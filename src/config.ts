@@ -44,7 +44,8 @@ const ConfigSchema = z.object({
     execution_mode: z.enum(["cli", "api"]).default("cli"),
     api_host: z.string().url().default("https://openapi.gmgn.ai"),
     order_poll_attempts: z.number().int().min(0).default(3),
-    order_poll_interval_ms: z.number().int().positive().default(5000)
+    order_poll_interval_ms: z.number().int().positive().default(5000),
+    attach_exit_orders: z.boolean().default(true)
   }),
   trade: z.object({
     default_amount: z.string().min(1),
@@ -132,6 +133,7 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   setString(gmgn, "api_host", process.env.GMGN_API_HOST);
   setNumber(gmgn, "order_poll_attempts", process.env.GMGN_ORDER_POLL_ATTEMPTS);
   setNumber(gmgn, "order_poll_interval_ms", process.env.GMGN_ORDER_POLL_INTERVAL_MS);
+  setBoolean(gmgn, "attach_exit_orders", process.env.GMGN_ATTACH_EXIT_ORDERS);
   setBoolean(telegramNotifications, "enabled", process.env.NOTIFY_TELEGRAM_ENABLED);
   setString(telegramNotifications, "chat_id", process.env.NOTIFY_TELEGRAM_CHAT_ID);
 

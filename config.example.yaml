@@ -29,6 +29,7 @@ gmgn:
   api_host: "https://openapi.gmgn.ai"
   order_poll_attempts: 3
   order_poll_interval_ms: 5000
+  attach_exit_orders: true
 trade:
   default_amount: "0.05 SOL"
   default_slippage_bps: 500

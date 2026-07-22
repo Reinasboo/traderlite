@@ -23,7 +23,9 @@ const gmgn = new GmgnExecutor({
   executionMode: config.gmgn.execution_mode,
   apiHost: config.gmgn.api_host,
   orderPollAttempts: config.gmgn.order_poll_attempts,
-  orderPollIntervalMs: config.gmgn.order_poll_interval_ms
+  orderPollIntervalMs: config.gmgn.order_poll_interval_ms,
+  attachExitOrders: config.gmgn.attach_exit_orders,
+  exitStrategy: config.trade.exit_strategy
 });
 let firstLiveTradeObserved = false;
 

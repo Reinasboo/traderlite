@@ -72,6 +72,7 @@ GMGN_EXECUTION_MODE=cli
 GMGN_API_HOST=https://openapi.gmgn.ai
 GMGN_ORDER_POLL_ATTEMPTS=3
 GMGN_ORDER_POLL_INTERVAL_MS=5000
+GMGN_ATTACH_EXIT_ORDERS=true
 
 NOTIFY_TELEGRAM_ENABLED=false
 NOTIFY_TELEGRAM_CHAT_ID=
@@ -185,6 +186,17 @@ Default strategy:
 - Second take profit: sell 50% of remaining at 7x from entry.
 - Momentum take profit: after 5x only, sell 50% when 5-minute momentum turns negative beyond the configured threshold. It never fires below 5x.
 
+The worker actively checks every open position on `trade.exit_monitor_interval_ms` milliseconds. Each pass reads wallet token balance, GMGN token info, and GMGN 1-minute kline data, stores the latest price/market-cap/liquidity/volume snapshot, then evaluates the exit rules above.
+
+When `GMGN_ATTACH_EXIT_ORDERS=true`, new live buys also include GMGN native condition orders:
+
+- `profit_stop` at 5x for 50% of current holdings.
+- `profit_stop` at 7x for 50% of current holdings.
+- `loss_stop` at -60% for 100% of current holdings.
+- `profit_stop_trace` activated at 5x with a 50% drawdown callback for 100% of remaining holdings.
+
+The GMGN orders are the hard execution backup. The local monitor remains responsible for dashboard state, alerts, manual-close detection, and the momentum take-profit rule.
+
 ## Live Trading
 
 Live unattended execution requires all of these:
@@ -208,6 +220,7 @@ gmgn-cli config
 The executor is wired for:
 
 - `gmgn-cli swap`
+- `gmgn-cli swap --condition-orders` for native GMGN TP/SL/trailing protection
 - `gmgn-cli order get` polling until confirmed, failed, expired, or timed out
 - `gmgn-cli portfolio token-balance` post-trade verification
 - `gmgn-cli token info`
@@ -265,6 +278,7 @@ Set Railway environment variables from `.env`, especially:
 - `GMGN_EXECUTION_MODE`
 - `GMGN_ORDER_POLL_ATTEMPTS`
 - `GMGN_ORDER_POLL_INTERVAL_MS`
+- `GMGN_ATTACH_EXIT_ORDERS`
 - `DASHBOARD_AUTH_ENABLED`
 - `DASHBOARD_USERNAME`
 - `DASHBOARD_PASSWORD`

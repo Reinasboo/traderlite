@@ -14,7 +14,15 @@ describe("GmgnExecutor", () => {
       executionMode: "cli",
       apiHost: "https://openapi.gmgn.ai",
       orderPollAttempts: 0,
-      orderPollIntervalMs: 1
+      orderPollIntervalMs: 1,
+      attachExitOrders: true,
+      exitStrategy: {
+        stop_loss_pct: -60,
+        first_take_profit_multiple: 5,
+        second_take_profit_multiple: 7,
+        take_profit_sell_pct: 50,
+        trailing_drawdown_pct: -50
+      }
     });
 
     const intent: TradeIntent = {
@@ -37,6 +45,12 @@ describe("GmgnExecutor", () => {
     expect(result.confirmed).toBe(true);
     expect(result.status).toBe("dry-run");
     expect(result.stdout).toContain("--priority-fee 0.002");
+    expect(result.stdout).toContain("--condition-orders");
+    expect(result.stdout).toContain("\"price_scale\":\"400\"");
+    expect(result.stdout).toContain("\"price_scale\":\"600\"");
+    expect(result.stdout).toContain("\"order_type\":\"loss_stop\"");
+    expect(result.stdout).toContain("\"order_type\":\"profit_stop_trace\"");
+    expect(result.stdout).toContain("--sell-ratio-type hold_amount");
     expect(result.stdout).not.toContain("--yes");
   });
 

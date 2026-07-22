@@ -12,6 +12,14 @@ export interface GmgnExecutorOptions {
   apiHost: string;
   orderPollAttempts: number;
   orderPollIntervalMs: number;
+  attachExitOrders: boolean;
+  exitStrategy: {
+    stop_loss_pct: number;
+    first_take_profit_multiple: number;
+    second_take_profit_multiple: number;
+    take_profit_sell_pct: number;
+    trailing_drawdown_pct: number;
+  };
 }
 
 export interface ExecutionResult {
@@ -47,9 +55,10 @@ export class GmgnExecutor {
 
     appendPriorityArgs(args, intent.token.chain, intent.priorityFee);
     appendAntiMev(args, intent.token.chain);
+    appendExitConditionOrders(args, this.options);
     appendAutomationConfirmation(args, this.options);
 
-    return this.executeSwap(args, swapParamsForBuy(intent, walletForRun(this.options), input.address, toSmallestUnit(intent.amount, input.decimals)));
+    return this.executeSwap(args, swapParamsForBuy(intent, walletForRun(this.options), input.address, toSmallestUnit(intent.amount, input.decimals), this.options));
   }
 
   async sell(position: Position, sellPct: number, reason: string): Promise<ExecutionResult> {
@@ -374,7 +383,8 @@ function appendPriorityArgs(args: string[], chain: string, priorityFee: string):
   }
 }
 
-function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: string, amount: string): Record<string, unknown> {
+function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: string, amount: string, options: GmgnExecutorOptions): Record<string, unknown> {
+  const conditionOrders = buildExitConditionOrders(options);
   return {
     chain: toGmgnChain(intent.token.chain),
     from_address: fromAddress,
@@ -383,8 +393,42 @@ function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: 
     input_amount: amount,
     slippage: Math.ceil(intent.slippageBps / 100),
     is_anti_mev: intent.token.chain !== "base",
+    ...(conditionOrders ? { condition_orders: conditionOrders, sell_ratio_type: "hold_amount" } : {}),
     ...(intent.token.chain === "solana" ? { priority_fee: intent.priorityFee.replace(/\s*SOL$/i, "") } : {})
   };
+}
+
+function appendExitConditionOrders(args: string[], options: GmgnExecutorOptions): void {
+  const conditionOrders = buildExitConditionOrders(options);
+  if (!conditionOrders) return;
+
+  args.push("--condition-orders", JSON.stringify(conditionOrders), "--sell-ratio-type", "hold_amount");
+}
+
+function buildExitConditionOrders(options: GmgnExecutorOptions): Array<Record<string, string>> | null {
+  if (!options.attachExitOrders) return null;
+
+  const strategy = options.exitStrategy;
+  const firstProfitScale = profitScaleFromMultiple(strategy.first_take_profit_multiple);
+  const secondProfitScale = profitScaleFromMultiple(strategy.second_take_profit_multiple);
+  const sellRatio = percentString(strategy.take_profit_sell_pct);
+  const stopLossScale = percentString(Math.abs(strategy.stop_loss_pct));
+  const trailingDrawdown = percentString(Math.abs(strategy.trailing_drawdown_pct));
+
+  return [
+    { order_type: "profit_stop", side: "sell", price_scale: firstProfitScale, sell_ratio: sellRatio },
+    { order_type: "profit_stop", side: "sell", price_scale: secondProfitScale, sell_ratio: sellRatio },
+    { order_type: "loss_stop", side: "sell", price_scale: stopLossScale, sell_ratio: "100" },
+    { order_type: "profit_stop_trace", side: "sell", price_scale: firstProfitScale, drawdown_rate: trailingDrawdown, sell_ratio: "100" }
+  ];
+}
+
+function profitScaleFromMultiple(multiple: number): string {
+  return percentString((multiple - 1) * 100);
+}
+
+function percentString(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 function swapParamsForSell(position: Position, fromAddress: string, outputToken: string, sellPct: number): Record<string, unknown> {
