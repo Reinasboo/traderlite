@@ -36,5 +36,6 @@ describe("GmgnExecutor", () => {
     expect(result.confirmed).toBe(true);
     expect(result.status).toBe("dry-run");
     expect(result.stdout).toContain("--priority-fee 0.002");
+    expect(result.stdout).not.toContain("--yes");
   });
 });

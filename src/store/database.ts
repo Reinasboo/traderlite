@@ -10,6 +10,10 @@ export class TraderDatabase {
     this.migrate();
   }
 
+  close(): void {
+    this.db.close();
+  }
+
   logEvent(type: string, payload: unknown): void {
     this.db.prepare("insert into events (type, payload_json, created_at) values (?, ?, ?)").run(
       type,
@@ -30,11 +34,19 @@ export class TraderDatabase {
 
   reserveToken(token: DetectedToken, messageId: string): boolean {
     try {
-      this.db.prepare(`
+      const result = this.db.prepare(`
         insert into token_reservations (chain, contract, message_id, status, created_at)
         values (?, ?, ?, 'reserved', ?)
+        on conflict(chain, contract) do update set
+          message_id = excluded.message_id,
+          status = 'reserved',
+          tx_hash = null,
+          error = null,
+          created_at = excluded.created_at,
+          updated_at = null
+        where token_reservations.status = 'failed'
       `).run(token.chain, token.contract, messageId, Date.now());
-      return true;
+      return result.changes > 0;
     } catch (error) {
       if (error instanceof Error && error.message.includes("UNIQUE")) {
         return false;

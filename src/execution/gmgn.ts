@@ -301,7 +301,6 @@ function appendAutomationConfirmation(args: string[], options: GmgnExecutorOptio
     if (process.env.GMGN_ALLOW_AUTOMATED_TRADES !== "1") {
       throw new Error("Set GMGN_ALLOW_AUTOMATED_TRADES=1 for headless production execution.");
     }
-    args.push("--yes");
   }
 }
 
