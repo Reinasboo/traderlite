@@ -32,7 +32,7 @@ startPositionMonitor(config, db, gmgn, logger, notifier);
 
 const client = await startTelegramListener(config, async (message) => {
   const handlerStartedAt = Date.now();
-  const approvedAccount = findApprovedAccount(config, message.sender);
+  const approvedAccount = findApprovedAccount(config, message.sender, message.chatId);
 
   if (!approvedAccount) {
     db.logEvent("skipped", { messageId: message.id, reason: "sender_not_approved" });

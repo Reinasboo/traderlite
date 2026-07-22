@@ -136,9 +136,15 @@ approved_accounts:
   - username: "TraderTwo"
     enabled: true
     profile: {}
+  - username: "GroupScopedTrader"
+    groups:
+      - -1001234567890
+    enabled: true
+    profile: {}
 ```
 
 `profile: {}` inherits the defaults under `trade`.
+When `groups` is set on an account, that account can only trigger buys inside those Telegram chat IDs.
 
 ## Run Locally
 

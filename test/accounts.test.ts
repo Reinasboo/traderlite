@@ -6,7 +6,8 @@ const config = {
   approved_accounts: [
     { username: "TraderOne", enabled: true, profile: {} },
     { telegram_id: "42", enabled: true, profile: {} },
-    { display_name: "Whale Alpha", enabled: false, profile: {} }
+    { display_name: "Whale Alpha", enabled: false, profile: {} },
+    { username: "Scoped", groups: [-100123], enabled: true, profile: {} }
   ]
 } as AppConfig;
 
@@ -21,6 +22,11 @@ describe("findApprovedAccount", () => {
 
   it("ignores disabled accounts", () => {
     expect(findApprovedAccount(config, { displayName: "Whale Alpha" })).toBeNull();
+  });
+
+  it("matches group-scoped accounts only inside their configured chat", () => {
+    expect(findApprovedAccount(config, { username: "Scoped" }, "-100123")?.username).toBe("Scoped");
+    expect(findApprovedAccount(config, { username: "Scoped" }, "-100999")).toBeNull();
   });
 
   it("inherits the configured 0.002 SOL priority fee for account profiles", () => {

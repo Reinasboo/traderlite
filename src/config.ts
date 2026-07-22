@@ -86,6 +86,7 @@ const ConfigSchema = z.object({
     username: z.string().optional(),
     telegram_id: z.union([z.string(), z.number()]).optional(),
     display_name: z.string().optional(),
+    groups: z.array(z.union([z.string(), z.number()])).default([]),
     enabled: z.boolean().default(true),
     profile: ProfileSchema.partial().default({})
   })).default([])
