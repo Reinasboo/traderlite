@@ -1,3 +1,7 @@
+dashboard:
+  auth_enabled: false
+  username: "admin"
+  password: ""
 telegram:
   api_id: 1
   api_hash: "set-via-env"
@@ -13,11 +17,15 @@ notifications:
 database:
   path: "./trader-lite.sqlite"
 gmgn:
-  path: "gmgn"
+  path: "gmgn-cli"
   dry_run: true
   wallet_address: ""
   api_key_env: "GMGN_API_KEY"
   private_key_env: "GMGN_PRIVATE_KEY"
+  execution_mode: "cli"
+  api_host: "https://openapi.gmgn.ai"
+  order_poll_attempts: 3
+  order_poll_interval_ms: 5000
 trade:
   default_amount: "0.05 SOL"
   default_slippage_bps: 500

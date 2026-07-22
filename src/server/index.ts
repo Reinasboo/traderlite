@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { loadConfig } from "../config.js";
+import { requireDashboardAuth } from "./auth.js";
 import { TraderDatabase } from "../store/database.js";
 
 const config = loadConfig();
@@ -10,6 +11,10 @@ const server = createServer((request, response) => {
   if (request.method !== "GET") {
     response.writeHead(405, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: "monitoring server is read-only" }));
+    return;
+  }
+
+  if (!requireDashboardAuth(config, request, response)) {
     return;
   }
 

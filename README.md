@@ -53,6 +53,10 @@ Fill `.env`:
 CONFIG_PATH=config.yaml
 DATABASE_PATH=./trader-lite.sqlite
 
+DASHBOARD_AUTH_ENABLED=false
+DASHBOARD_USERNAME=admin
+DASHBOARD_PASSWORD=
+
 TELEGRAM_API_ID=
 TELEGRAM_API_HASH=
 TELEGRAM_SESSION=
@@ -63,6 +67,10 @@ GMGN_WALLET_ADDRESS=
 GMGN_API_KEY=
 GMGN_PRIVATE_KEY=
 GMGN_ALLOW_AUTOMATED_TRADES=
+GMGN_EXECUTION_MODE=cli
+GMGN_API_HOST=https://openapi.gmgn.ai
+GMGN_ORDER_POLL_ATTEMPTS=3
+GMGN_ORDER_POLL_INTERVAL_MS=5000
 
 NOTIFY_TELEGRAM_ENABLED=false
 NOTIFY_TELEGRAM_CHAT_ID=
@@ -185,8 +193,31 @@ GMGN_ALLOW_AUTOMATED_TRADES=1
 The executor is wired for:
 
 - `gmgn-cli swap`
+- `gmgn-cli order get` polling until confirmed, failed, expired, or timed out
+- `gmgn-cli portfolio token-balance` post-trade verification
 - `gmgn-cli token info`
 - `gmgn-cli market kline`
+
+`GMGN_EXECUTION_MODE=cli` is the default and recommended production mode. `GMGN_EXECUTION_MODE=api` uses the OpenAPI client bundled with `gmgn-cli`; keep it opt-in until you have tested it against your own GMGN account and IP whitelist.
+
+## Alerts and Dashboard Auth
+
+Telegram alerts use the same MTProto user session as the listener. Set:
+
+```env
+NOTIFY_TELEGRAM_ENABLED=true
+NOTIFY_TELEGRAM_CHAT_ID=<chat-or-user-id>
+```
+
+Alerts are sent for startup, trade submission, confirmed buys, failed buys, exit submission, confirmed exits, and failed exits.
+
+The dashboard is read-only, but production deployments should still protect it:
+
+```env
+DASHBOARD_AUTH_ENABLED=true
+DASHBOARD_USERNAME=admin
+DASHBOARD_PASSWORD=<strong-password>
+```
 
 Keep private keys and Telegram sessions out of git.
 
@@ -216,6 +247,14 @@ Set Railway environment variables from `.env`, especially:
 - `GMGN_API_KEY`
 - `GMGN_PRIVATE_KEY`
 - `GMGN_ALLOW_AUTOMATED_TRADES`
+- `GMGN_EXECUTION_MODE`
+- `GMGN_ORDER_POLL_ATTEMPTS`
+- `GMGN_ORDER_POLL_INTERVAL_MS`
+- `DASHBOARD_AUTH_ENABLED`
+- `DASHBOARD_USERNAME`
+- `DASHBOARD_PASSWORD`
+- `NOTIFY_TELEGRAM_ENABLED`
+- `NOTIFY_TELEGRAM_CHAT_ID`
 
 Railway runs:
 

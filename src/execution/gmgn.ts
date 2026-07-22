@@ -7,11 +7,23 @@ export interface GmgnExecutorOptions {
   walletAddress?: string;
   apiKeyEnv: string;
   privateKeyEnv: string;
+  executionMode: "cli" | "api";
+  apiHost: string;
+  orderPollAttempts: number;
+  orderPollIntervalMs: number;
 }
 
 export interface ExecutionResult {
   txHash?: string;
+  orderId?: string;
+  status?: string;
+  confirmed: boolean;
   fillPriceUsd?: number;
+  inputAmount?: string;
+  outputAmount?: string;
+  outputToken?: string;
+  raw?: unknown;
+  confirmationMs?: number;
   stdout: string;
   stderr: string;
 }
@@ -36,7 +48,7 @@ export class GmgnExecutor {
     appendAntiMev(args, intent.token.chain);
     appendAutomationConfirmation(args, this.options);
 
-    return this.run(args);
+    return this.executeSwap(args, swapParamsForBuy(intent, walletForRun(this.options), input.address, toSmallestUnit(intent.amount, input.decimals)));
   }
 
   async sell(position: Position, sellPct: number, reason: string): Promise<ExecutionResult> {
@@ -55,7 +67,7 @@ export class GmgnExecutor {
     appendAutomationConfirmation(args, this.options);
 
     void reason;
-    return this.run(args);
+    return this.executeSwap(args, swapParamsForSell(position, walletForRun(this.options), output.address, sellPct));
   }
 
   async tokenSnapshot(chain: string, contract: string): Promise<MarketSnapshot | null> {
@@ -91,13 +103,94 @@ export class GmgnExecutor {
     };
   }
 
+  async tokenBalance(chain: string, contract: string): Promise<unknown> {
+    const wallet = walletForRun(this.options);
+    if (this.options.executionMode === "api" && !this.options.dryRun) {
+      const client = await this.apiClient(false);
+      return client.getWalletTokenBalance(toGmgnChain(chain), wallet, contract);
+    }
+
+    const result = await this.run(["portfolio", "token-balance", "--chain", toGmgnChain(chain), "--wallet", wallet, "--token", contract, "--raw"], false);
+    return parseJson(result.stdout) ?? result.stdout;
+  }
+
+  private async executeSwap(args: string[], apiParams: Record<string, unknown>): Promise<ExecutionResult> {
+    const submittedAt = Date.now();
+    const result = this.options.executionMode === "api" && !this.options.dryRun
+      ? await this.runApiSwap(apiParams)
+      : await this.runCliSwap(args);
+
+    const normalized = normalizeExecution(result);
+    if (isFailedStatus(normalized.status)) {
+      throw new Error(`GMGN order failed: ${normalized.status}`);
+    }
+
+    if (normalized.orderId && !normalized.confirmed && !this.options.dryRun) {
+      const confirmation = await this.pollOrder(normalized.orderId, String(apiParams.chain));
+      const confirmed = normalizeExecution(confirmation);
+      if (!confirmed.confirmed) {
+        throw new Error(`GMGN order was not confirmed after polling: ${confirmed.status ?? "unknown"}`);
+      }
+
+      return {
+        ...confirmed,
+        confirmationMs: Date.now() - submittedAt
+      };
+    }
+
+    return {
+      ...normalized,
+      confirmationMs: Date.now() - submittedAt
+    };
+  }
+
+  private async runCliSwap(args: string[]): Promise<ExecutionResult> {
+    const result = await this.run(args);
+    return result;
+  }
+
+  private async runApiSwap(params: Record<string, unknown>): Promise<ExecutionResult> {
+    const client = await this.apiClient(true);
+    const raw = await client.swap(params);
+    return {
+      stdout: JSON.stringify(raw),
+      stderr: "",
+      raw,
+      confirmed: false
+    };
+  }
+
+  private async pollOrder(orderId: string, chain: string): Promise<ExecutionResult> {
+    let last: ExecutionResult | null = null;
+    for (let attempt = 0; attempt <= this.options.orderPollAttempts; attempt += 1) {
+      if (attempt > 0) {
+        await sleep(this.options.orderPollIntervalMs);
+      }
+
+      if (this.options.executionMode === "api") {
+        const client = await this.apiClient(true);
+        const raw = await client.queryOrder(orderId, chain);
+        last = { stdout: JSON.stringify(raw), stderr: "", raw, confirmed: false };
+      } else {
+        last = await this.run(["order", "get", "--chain", chain, "--order-id", orderId, "--raw"], false);
+      }
+
+      const normalized = normalizeExecution(last);
+      if (normalized.confirmed || isFailedStatus(normalized.status)) {
+        return normalized;
+      }
+    }
+
+    return last ? normalizeExecution(last) : { stdout: "", stderr: "", confirmed: false, status: "unknown" };
+  }
+
   private async run(args: string[], allowDryRun = true): Promise<ExecutionResult> {
     if (this.options.dryRun && allowDryRun) {
-      return { stdout: `[dry-run] ${this.options.path} ${args.join(" ")}`, stderr: "" };
+      return { stdout: `[dry-run] ${this.options.path} ${args.join(" ")}`, stderr: "", confirmed: true, status: "dry-run" };
     }
 
     if (this.options.dryRun) {
-      return { stdout: "", stderr: "" };
+      return { stdout: "", stderr: "", confirmed: true, status: "dry-run" };
     }
 
     const env = executionEnv(this.options);
@@ -119,8 +212,18 @@ export class GmgnExecutor {
           return;
         }
 
-        resolve({ stdout, stderr, txHash: extractTxHash(stdout), fillPriceUsd: extractFillPrice(stdout) });
+        resolve({ stdout, stderr, confirmed: false });
       });
+    });
+  }
+
+  private async apiClient(requirePrivateKey: boolean): Promise<any> {
+    validateLiveCredentials(this.options, requirePrivateKey);
+    const { OpenApiClient } = await import("gmgn-cli/dist/client/OpenApiClient.js");
+    return new OpenApiClient({
+      apiKey: process.env[this.options.apiKeyEnv] as string,
+      privateKeyPem: process.env[this.options.privateKeyEnv]?.replace(/\\n/g, "\n"),
+      host: this.options.apiHost
     });
   }
 }
@@ -130,7 +233,7 @@ function extractTxHash(output: string): string | undefined {
 }
 
 function extractFillPrice(output: string): number | undefined {
-  const payload = parseJson(output);
+  const payload = objectFrom(parseJson(output));
   return numberFrom(
     payload?.fill_price_usd ??
     payload?.price_usd ??
@@ -138,6 +241,28 @@ function extractFillPrice(output: string): number | undefined {
     getNested(payload, ["data", "report", "price_usd"]) ??
     getNested(payload, ["data", "price_usd"])
   );
+}
+
+function normalizeExecution(result: ExecutionResult): ExecutionResult {
+  const payload = objectFrom(result.raw ?? parseJson(result.stdout));
+  const data = objectFrom(payload.data ?? payload);
+  const report = objectFrom(data.report ?? payload.report);
+  const status = stringFrom(data.status ?? data.state ?? payload.status) ?? result.status;
+  const txHash = stringFrom(data.hash ?? data.tx_hash ?? data.txHash ?? payload.hash ?? payload.tx_hash) ?? extractTxHash(result.stdout);
+  const orderId = stringFrom(data.order_id ?? data.orderId ?? payload.order_id);
+
+  return {
+    ...result,
+    raw: result.raw ?? payload,
+    txHash,
+    orderId,
+    status,
+    confirmed: result.confirmed || isConfirmedStatus(status) || Boolean(txHash && !orderId && !status),
+    fillPriceUsd: numberFrom(report.price_usd ?? data.price_usd) ?? result.fillPriceUsd ?? extractFillPrice(result.stdout),
+    inputAmount: stringFrom(report.input_amount),
+    outputAmount: stringFrom(report.output_amount),
+    outputToken: stringFrom(report.output_token)
+  };
 }
 
 function parseJson(output: string): Record<string, unknown> | null {
@@ -180,8 +305,9 @@ function appendAutomationConfirmation(args: string[], options: GmgnExecutorOptio
   }
 }
 
-function validateLiveCredentials(options: GmgnExecutorOptions): void {
-  const missing = [options.apiKeyEnv, options.privateKeyEnv].filter((name) => !process.env[name]);
+function validateLiveCredentials(options: GmgnExecutorOptions, requirePrivateKey = true): void {
+  const names = requirePrivateKey ? [options.apiKeyEnv, options.privateKeyEnv] : [options.apiKeyEnv];
+  const missing = names.filter((name) => !process.env[name]);
   if (missing.length > 0) {
     throw new Error(`Missing GMGN live execution credential(s): ${missing.join(", ")}.`);
   }
@@ -206,6 +332,31 @@ function appendPriorityArgs(args: string[], chain: string, priorityFee: string):
   if (chain === "solana") {
     args.push("--priority-fee", priorityFee.replace(/\s*SOL$/i, ""));
   }
+}
+
+function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: string, amount: string): Record<string, unknown> {
+  return {
+    chain: toGmgnChain(intent.token.chain),
+    from_address: fromAddress,
+    input_token: inputToken,
+    output_token: intent.token.contract,
+    input_amount: amount,
+    slippage: Math.ceil(intent.slippageBps / 100),
+    is_anti_mev: intent.token.chain !== "base",
+    ...(intent.token.chain === "solana" ? { priority_fee: intent.priorityFee.replace(/\s*SOL$/i, "") } : {})
+  };
+}
+
+function swapParamsForSell(position: Position, fromAddress: string, outputToken: string, sellPct: number): Record<string, unknown> {
+  return {
+    chain: toGmgnChain(position.chain),
+    from_address: fromAddress,
+    input_token: position.contract,
+    output_token: outputToken,
+    input_amount: "0",
+    input_amount_bps: String(Math.round(sellPct * 100)),
+    is_anti_mev: position.chain !== "base"
+  };
 }
 
 function currencyForChain(chain: string): { address: string; decimals: number } {
@@ -264,4 +415,22 @@ function changePct(candles: CandleLike[], lookback: number): number | undefined 
   const previous = candles.at(-lookback)?.close;
   if (!recent || !previous) return undefined;
   return ((recent - previous) / previous) * 100;
+}
+
+function isConfirmedStatus(status: string | undefined): boolean {
+  return ["confirmed", "successful", "success"].includes(String(status ?? "").toLowerCase());
+}
+
+function isFailedStatus(status: string | undefined): boolean {
+  return ["failed", "expired", "error"].includes(String(status ?? "").toLowerCase());
+}
+
+function stringFrom(value: unknown): string | undefined {
+  if (typeof value === "string" && value) return value;
+  if (typeof value === "number") return String(value);
+  return undefined;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -2,6 +2,7 @@ import pino from "pino";
 import type { AppConfig } from "../config.js";
 import type { Position } from "../domain.js";
 import { GmgnExecutor } from "../execution/gmgn.js";
+import { TelegramNotifier } from "../notifications/telegramNotifier.js";
 import { evaluateExit } from "../strategy/exitStrategy.js";
 import { TraderDatabase } from "../store/database.js";
 
@@ -9,12 +10,13 @@ export function startPositionMonitor(
   config: AppConfig,
   db: TraderDatabase,
   gmgn: GmgnExecutor,
-  logger: pino.Logger
+  logger: pino.Logger,
+  notifier: TelegramNotifier
 ): NodeJS.Timeout {
   const activeExits = new Set<number>();
   const run = async () => {
     const positions = db.openPositions();
-    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, activeExits, position)));
+    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, notifier, activeExits, position)));
   };
 
   void run();
@@ -28,6 +30,7 @@ async function evaluatePosition(
   db: TraderDatabase,
   gmgn: GmgnExecutor,
   logger: pino.Logger,
+  notifier: TelegramNotifier,
   activeExits: Set<number>,
   position: Position
 ): Promise<void> {
@@ -51,19 +54,55 @@ async function evaluatePosition(
 
   activeExits.add(position.id);
   try {
+    const startedAt = Date.now();
     db.logEvent("exit_execution_started", {
       positionId: position.id,
       reason: decision.reason,
       sellPct: decision.sellPct,
       note: decision.note
     });
+    void notifier.send("Exit Submission Started", {
+      position: position.id,
+      token: position.contract,
+      reason: decision.reason,
+      sell_pct: decision.sellPct,
+      pnl_pct: refreshed.pnlPct.toFixed(2)
+    });
     const result = await gmgn.sell(refreshed, decision.sellPct, decision.reason);
+    const finishedAt = Date.now();
+    const tokenBalance = await gmgn.tokenBalance(position.chain, position.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
     db.recordExit(refreshed, decision.reason, decision.sellPct, result.txHash);
-    db.logEvent("exit_executed", { positionId: position.id, reason: decision.reason, txHash: result.txHash });
+    db.logEvent("exit_executed", {
+      positionId: position.id,
+      reason: decision.reason,
+      txHash: result.txHash,
+      orderId: result.orderId,
+      status: result.status,
+      confirmed: result.confirmed,
+      receipt: {
+        inputAmount: result.inputAmount,
+        outputAmount: result.outputAmount,
+        outputToken: result.outputToken,
+        tokenBalance
+      },
+      timings: {
+        gmgnSubmitAndConfirmMs: finishedAt - startedAt,
+        gmgnConfirmationMs: result.confirmationMs
+      }
+    });
+    await notifier.send("Exit Confirmed", {
+      position: position.id,
+      token: position.contract,
+      reason: decision.reason,
+      sell_pct: decision.sellPct,
+      tx: result.txHash,
+      order: result.orderId
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     db.recordExit(refreshed, decision.reason, decision.sellPct, undefined, message);
     db.logEvent("exit_failed", { positionId: position.id, reason: decision.reason, error: message });
+    await notifier.send("Exit Failed", { position: position.id, token: position.contract, reason: decision.reason, error: message });
     logger.error({ positionId: position.id, error: message }, "exit failed");
   } finally {
     activeExits.delete(position.id);

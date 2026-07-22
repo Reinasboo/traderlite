@@ -1,6 +1,7 @@
 import pino from "pino";
 import { loadConfig, profileForAccount } from "../config.js";
 import { GmgnExecutor } from "../execution/gmgn.js";
+import { TelegramNotifier } from "../notifications/telegramNotifier.js";
 import { detectTokens } from "../parser/tokenDetector.js";
 import { TraderDatabase } from "../store/database.js";
 import { findApprovedAccount } from "./accounts.js";
@@ -12,16 +13,22 @@ import { startPositionMonitor } from "./positionMonitor.js";
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
 const config = loadConfig();
 const db = new TraderDatabase(config.database.path);
+const notifier = new TelegramNotifier(config);
 const gmgn = new GmgnExecutor({
   path: config.gmgn.path,
   dryRun: config.gmgn.dry_run,
   walletAddress: config.gmgn.wallet_address,
   apiKeyEnv: config.gmgn.api_key_env,
-  privateKeyEnv: config.gmgn.private_key_env
+  privateKeyEnv: config.gmgn.private_key_env,
+  executionMode: config.gmgn.execution_mode,
+  apiHost: config.gmgn.api_host,
+  orderPollAttempts: config.gmgn.order_poll_attempts,
+  orderPollIntervalMs: config.gmgn.order_poll_interval_ms
 });
+let firstLiveTradeObserved = false;
 
 logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length }, "starting telegram alpha copy trader");
-startPositionMonitor(config, db, gmgn, logger);
+startPositionMonitor(config, db, gmgn, logger, notifier);
 
 const client = await startTelegramListener(config, async (message) => {
   const handlerStartedAt = Date.now();
@@ -62,6 +69,7 @@ const client = await startTelegramListener(config, async (message) => {
     if (reason) {
       db.recordTrade(intent, reason.includes("Duplicate") ? "duplicate" : "rejected", undefined, reason);
       db.logEvent("trade_rejected", { token, reason });
+      await notifier.send("Trade Rejected", { token: token.contract, reason });
       continue;
     }
 
@@ -79,43 +87,99 @@ const client = await startTelegramListener(config, async (message) => {
     try {
       const executionStartedAt = Date.now();
       logger.info({ token, delayMs, latencyMs: executionStartedAt - message.receivedAt }, "gmgn execution starting");
+      db.logEvent("trade_submission_started", {
+        token,
+        trader: message.sender,
+        latencyMs: executionStartedAt - message.receivedAt,
+        parseMs: parsedAt - handlerStartedAt,
+        reserveMs: reservedAt - reserveStartedAt,
+        delayMs
+      });
+      void notifier.send("Trade Submission Started", {
+        trader: message.sender.username ?? message.sender.telegramId ?? message.sender.displayName,
+        token: token.contract,
+        amount: intent.amount,
+        priority_fee: intent.priorityFee,
+        latency_ms: executionStartedAt - message.receivedAt
+      });
       const result = await gmgn.buy(intent);
       const executionFinishedAt = Date.now();
+      const verificationStartedAt = Date.now();
+      const tokenBalance = await gmgn.tokenBalance(token.chain, token.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
+      const verificationFinishedAt = Date.now();
       const entryPrice = result.fillPriceUsd ?? (await gmgn.tokenSnapshot(token.chain, token.contract))?.priceUsd ?? (config.gmgn.dry_run ? 1 : undefined);
       db.recordTrade(intent, "bought", result.txHash);
       db.markTokenReservation(token, "bought", result.txHash);
 
       if (!entryPrice) {
         db.logEvent("position_open_failed", { token, reason: "missing_entry_price", txHash: result.txHash });
+        await notifier.send("Position Open Failed", { token: token.contract, reason: "missing entry price", tx: result.txHash });
         continue;
       }
 
       const positionId = db.openPosition(intent, entryPrice, result.txHash);
+      const timings = {
+        telegramToHandlerMs: handlerStartedAt - message.receivedAt,
+        parseMs: parsedAt - handlerStartedAt,
+        reserveMs: reservedAt - reserveStartedAt,
+        configuredDelayMs: delayMs,
+        preExecutionMs: executionStartedAt - message.receivedAt,
+        gmgnSubmitAndConfirmMs: executionFinishedAt - executionStartedAt,
+        gmgnConfirmationMs: result.confirmationMs,
+        verificationMs: verificationFinishedAt - verificationStartedAt,
+        totalMs: verificationFinishedAt - message.receivedAt
+      };
       db.logEvent("trade_executed", {
         token,
         positionId,
         txHash: result.txHash,
-        stdout: result.stdout,
+        orderId: result.orderId,
+        status: result.status,
+        confirmed: result.confirmed,
+        receipt: {
+          inputAmount: result.inputAmount,
+          outputAmount: result.outputAmount,
+          outputToken: result.outputToken,
+          tokenBalance
+        },
         latencyMs: executionStartedAt - message.receivedAt,
-        parseMs: parsedAt - handlerStartedAt,
-        reserveMs: reservedAt - reserveStartedAt,
-        preExecutionMs: executionStartedAt - message.receivedAt,
-        gmgnMs: executionFinishedAt - executionStartedAt
+        timings
+      });
+      db.logEvent("trade_latency", { token, positionId, timings });
+      if (!config.gmgn.dry_run && !firstLiveTradeObserved) {
+        firstLiveTradeObserved = true;
+        db.logEvent("first_live_trade_observed", { token, positionId, txHash: result.txHash, orderId: result.orderId, timings });
+      }
+      await notifier.send("Trade Confirmed", {
+        trader: message.sender.username ?? message.sender.telegramId ?? message.sender.displayName,
+        token: token.contract,
+        position: positionId,
+        tx: result.txHash,
+        order: result.orderId,
+        entry_price: entryPrice,
+        total_ms: timings.totalMs
       });
     } catch (error) {
       const messageText = error instanceof Error ? error.message : String(error);
       db.recordTrade(intent, "failed", undefined, messageText);
       db.markTokenReservation(token, "failed", undefined, messageText);
       db.logEvent("trade_failed", { token, error: messageText });
+      await notifier.send("Trade Failed", { token: token.contract, error: messageText });
       logger.error({ error: messageText, token }, "trade failed");
     }
   }
 });
 
 const me = await client.getMe();
+notifier.setClient(client);
 db.logEvent("telegram_connected", {
   account: "username" in me ? me.username : undefined,
   groups: config.telegram.groups.filter((group) => group.enabled).map((group) => group.id),
   dryRun: config.gmgn.dry_run
 });
 logger.info("telegram listener connected");
+await notifier.send("Trader Lite Connected", {
+  mode: config.gmgn.dry_run ? "dry-run" : "live",
+  groups: config.telegram.groups.filter((group) => group.enabled).length,
+  approved_accounts: config.approved_accounts.filter((account) => account.enabled).length
+});

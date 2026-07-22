@@ -11,6 +11,11 @@ const ProfileSchema = z.object({
 });
 
 const ConfigSchema = z.object({
+  dashboard: z.object({
+    auth_enabled: z.boolean().default(false),
+    username: z.string().default("admin"),
+    password: z.string().optional()
+  }).default({ auth_enabled: false, username: "admin" }),
   telegram: z.object({
     api_id: z.number().int().positive(),
     api_hash: z.string().min(1),
@@ -35,7 +40,11 @@ const ConfigSchema = z.object({
     dry_run: z.boolean().default(true),
     wallet_address: z.string().optional(),
     api_key_env: z.string().default("GMGN_API_KEY"),
-    private_key_env: z.string().default("GMGN_PRIVATE_KEY")
+    private_key_env: z.string().default("GMGN_PRIVATE_KEY"),
+    execution_mode: z.enum(["cli", "api"]).default("cli"),
+    api_host: z.string().url().default("https://openapi.gmgn.ai"),
+    order_poll_attempts: z.number().int().min(0).default(3),
+    order_poll_interval_ms: z.number().int().positive().default(5000)
   }),
   trade: z.object({
     default_amount: z.string().min(1),
@@ -102,6 +111,7 @@ export function profileForAccount(config: AppConfig, account: AppConfig["approve
 function applyEnvOverrides(rawConfig: unknown): unknown {
   const config = rawConfig && typeof rawConfig === "object" ? rawConfig as Record<string, unknown> : {};
   const telegram = objectAt(config, "telegram");
+  const dashboard = objectAt(config, "dashboard");
   const database = objectAt(config, "database");
   const gmgn = objectAt(config, "gmgn");
   const notifications = objectAt(config, "notifications");
@@ -110,10 +120,17 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   setNumber(telegram, "api_id", process.env.TELEGRAM_API_ID);
   setString(telegram, "api_hash", process.env.TELEGRAM_API_HASH);
   setString(telegram, "session", process.env.TELEGRAM_SESSION);
+  setBoolean(dashboard, "auth_enabled", process.env.DASHBOARD_AUTH_ENABLED);
+  setString(dashboard, "username", process.env.DASHBOARD_USERNAME);
+  setString(dashboard, "password", process.env.DASHBOARD_PASSWORD);
   setString(database, "path", process.env.DATABASE_PATH);
   setString(gmgn, "path", process.env.GMGN_CLI_PATH);
   setBoolean(gmgn, "dry_run", process.env.GMGN_DRY_RUN);
   setString(gmgn, "wallet_address", process.env.GMGN_WALLET_ADDRESS);
+  setString(gmgn, "execution_mode", process.env.GMGN_EXECUTION_MODE);
+  setString(gmgn, "api_host", process.env.GMGN_API_HOST);
+  setNumber(gmgn, "order_poll_attempts", process.env.GMGN_ORDER_POLL_ATTEMPTS);
+  setNumber(gmgn, "order_poll_interval_ms", process.env.GMGN_ORDER_POLL_INTERVAL_MS);
   setBoolean(telegramNotifications, "enabled", process.env.NOTIFY_TELEGRAM_ENABLED);
   setString(telegramNotifications, "chat_id", process.env.NOTIFY_TELEGRAM_CHAT_ID);
 
