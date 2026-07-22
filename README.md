@@ -34,6 +34,7 @@ Do not disable dry-run until Telegram monitoring, token detection, GMGN market r
 
 ```bash
 npm install
+npx skills add GMGNAI/gmgn-skills
 copy config.example.yaml config.yaml
 copy .env.example .env
 ```
@@ -65,7 +66,7 @@ GMGN_CLI_PATH=gmgn-cli
 GMGN_DRY_RUN=true
 GMGN_WALLET_ADDRESS=
 GMGN_API_KEY=
-GMGN_PRIVATE_KEY=
+GMGN_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 GMGN_ALLOW_AUTOMATED_TRADES=
 GMGN_EXECUTION_MODE=cli
 GMGN_API_HOST=https://openapi.gmgn.ai
@@ -192,9 +193,11 @@ Live unattended execution requires all of these:
 GMGN_DRY_RUN=false
 GMGN_WALLET_ADDRESS=your-wallet
 GMGN_API_KEY=your-gmgn-api-key
-GMGN_PRIVATE_KEY=your-wallet-private-key-or-gmgn-execution-key
+GMGN_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 GMGN_ALLOW_AUTOMATED_TRADES=1
 ```
+
+`GMGN_API_KEY` is used for execution, but GMGN swaps also require signed authentication. `GMGN_PRIVATE_KEY` must be the GMGN OpenAPI request-signing private key in PEM format, not a Solana wallet private key. Generate the Ed25519 key pair for GMGN, submit the public key in the GMGN API application/dashboard, then set the PEM private key here.
 
 The executor is wired for:
 

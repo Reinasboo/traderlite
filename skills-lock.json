@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "skills": {
+    "gmgn-cooking": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-cooking/SKILL.md",
+      "computedHash": "80b1e3ebe833a11f28bd3d06c30d1fcbd7c9832b4c2f3a115e945c9541fe42c9"
+    },
+    "gmgn-holder-analysis": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-holder-analysis/SKILL.md",
+      "computedHash": "5bd9391e74db8281eff9ced40fb269f17f933a900e81c46c9d5dc9c0d1953faa"
+    },
+    "gmgn-market": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-market/SKILL.md",
+      "computedHash": "c6b9c766f35b020d71fa069462c2e518ccad40e58edd6da3827cc6c70b996ba4"
+    },
+    "gmgn-portfolio": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-portfolio/SKILL.md",
+      "computedHash": "54fa5234d7dafc70cba286323edbc2750b11eeea451e8d75d7d2d09edc689881"
+    },
+    "gmgn-swap": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-swap/SKILL.md",
+      "computedHash": "e860e55e1e69b52485a9173f06ad5de6af37796b5f49880baa7d350e67a328e0"
+    },
+    "gmgn-token": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-token/SKILL.md",
+      "computedHash": "a5aff3a521ae8bb52a4e9f8315f727f5ace6b5699ca2672693e5c502f3a85187"
+    },
+    "gmgn-track": {
+      "source": "GMGNAI/gmgn-skills",
+      "sourceType": "github",
+      "skillPath": "skills/gmgn-track/SKILL.md",
+      "computedHash": "6f1ffd9d410602d268dd2ba12aa88baee23e33ca4bf020f2faac769c14d803a4"
+    }
+  }
+}

@@ -310,6 +310,20 @@ function validateLiveCredentials(options: GmgnExecutorOptions, requirePrivateKey
   if (missing.length > 0) {
     throw new Error(`Missing GMGN live execution credential(s): ${missing.join(", ")}.`);
   }
+
+  if (requirePrivateKey) {
+    assertGmgnSigningKey(process.env[options.privateKeyEnv] ?? "", options.privateKeyEnv);
+  }
+}
+
+export function assertGmgnSigningKey(value: string, envName = "GMGN_PRIVATE_KEY"): void {
+  const normalized = value.replace(/\\n/g, "\n").trim();
+  if (!normalized.includes("-----BEGIN PRIVATE KEY-----") || !normalized.includes("-----END PRIVATE KEY-----")) {
+    throw new Error(
+      `${envName} must be the GMGN OpenAPI request-signing private key in PEM format, not a Solana wallet private key. ` +
+      `Generate the Ed25519 key pair for GMGN, put the public key in the GMGN API application, and set ${envName} to the PEM private key.`
+    );
+  }
 }
 
 function executionEnv(options: GmgnExecutorOptions): NodeJS.ProcessEnv {

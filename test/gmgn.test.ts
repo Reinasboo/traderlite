@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GmgnExecutor } from "../src/execution/gmgn.js";
+import { assertGmgnSigningKey, GmgnExecutor } from "../src/execution/gmgn.js";
 import type { TradeIntent } from "../src/domain.js";
 
 describe("GmgnExecutor", () => {
@@ -37,5 +37,14 @@ describe("GmgnExecutor", () => {
     expect(result.status).toBe("dry-run");
     expect(result.stdout).toContain("--priority-fee 0.002");
     expect(result.stdout).not.toContain("--yes");
+  });
+
+  it("rejects Solana wallet keys as GMGN signing keys", () => {
+    expect(() => assertGmgnSigningKey("2sWSoKhmeEMWq8Z7aApC3BfXyS6piKp4CYiKNZ62n1a9aSxJ7oQgjFoAgou5gsdSb9wvbtsEvXafEdma7dDBZRuy"))
+      .toThrow(/PEM format/);
+  });
+
+  it("accepts GMGN PEM signing keys", () => {
+    expect(() => assertGmgnSigningKey("-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n")).not.toThrow();
   });
 });

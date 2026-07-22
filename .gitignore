@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .next/
+.agents/
 .env
 config.yaml
 *.log
