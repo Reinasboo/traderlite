@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { assertGmgnSigningKey, GmgnExecutor } from "../src/execution/gmgn.js";
+import { generateKeyPairSync } from "node:crypto";
+import { assertGmgnSigningKey, GmgnExecutor, normalizeGmgnPrivateKey } from "../src/execution/gmgn.js";
 import type { TradeIntent } from "../src/domain.js";
 
 describe("GmgnExecutor", () => {
@@ -39,12 +40,23 @@ describe("GmgnExecutor", () => {
     expect(result.stdout).not.toContain("--yes");
   });
 
-  it("rejects Solana wallet keys as GMGN signing keys", () => {
-    expect(() => assertGmgnSigningKey("2sWSoKhmeEMWq8Z7aApC3BfXyS6piKp4CYiKNZ62n1a9aSxJ7oQgjFoAgou5gsdSb9wvbtsEvXafEdma7dDBZRuy"))
-      .toThrow(/PEM format/);
+  it("rejects missing GMGN signing keys", () => {
+    expect(() => assertGmgnSigningKey(""))
+      .toThrow(/gmgn-cli config/i);
   });
 
-  it("accepts GMGN PEM signing keys", () => {
-    expect(() => assertGmgnSigningKey("-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n")).not.toThrow();
+  it("accepts GMGN CLI generated signing keys", () => {
+    expect(() => assertGmgnSigningKey("gmgn_cli_generated_private_key_fixture_do_not_use")).not.toThrow();
+  });
+
+  it("normalizes quoted escaped PEM keys copied into hosted env vars", () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const railwayValue = `"${pem.replace(/\n/g, "\\n")}"`;
+    const normalized = normalizeGmgnPrivateKey(railwayValue);
+
+    expect(normalized).toContain("-----BEGIN PRIVATE KEY-----");
+    expect(normalized).not.toMatch(/^"/);
+    expect(() => assertGmgnSigningKey(railwayValue)).not.toThrow();
   });
 });

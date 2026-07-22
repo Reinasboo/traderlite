@@ -40,21 +40,25 @@ export async function startTelegramListener(config: AppConfig, handler: Telegram
   const chatFilters = await resolveChatFilters(client, config);
 
   client.addEventHandler(async (event) => {
-    const message = event.message;
-    const sender = await message.getSender();
-    const senderLike = sender as { username?: string; firstName?: string; lastName?: string; id?: { toString(): string } };
+    try {
+      const message = event.message;
+      const sender = await message.getSender();
+      const senderLike = sender as { username?: string; firstName?: string; lastName?: string; id?: { toString(): string } };
 
-    await handler({
-      id: String(message.id),
-      chatId: String(message.chatId ?? ""),
-      text: message.message ?? "",
-      sender: {
-        username: senderLike.username,
-        telegramId: senderLike.id?.toString(),
-        displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
-      },
-      receivedAt: Date.now()
-    });
+      await handler({
+        id: String(message.id),
+        chatId: String(message.chatId ?? ""),
+        text: message.message ?? "",
+        sender: {
+          username: senderLike.username,
+          telegramId: senderLike.id?.toString(),
+          displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
+        },
+        receivedAt: Date.now()
+      });
+    } catch (error) {
+      console.error("Telegram message handler failed:", error);
+    }
   }, new NewMessage(chatFilters.length > 0 ? { chats: chatFilters } : {}));
 
   return client;

@@ -1,7 +1,7 @@
 export type Chain = "solana" | "ethereum" | "base" | "bsc";
 export type TradeStatus = "bought" | "sold" | "failed" | "rejected" | "skipped" | "duplicate";
 export type PositionStatus = "open" | "closed";
-export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "trailing_stop" | "momentum_take_profit";
+export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "trailing_stop" | "momentum_take_profit" | "manual_close";
 
 export interface DetectedToken {
   chain: Chain;

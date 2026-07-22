@@ -66,7 +66,7 @@ GMGN_CLI_PATH=gmgn-cli
 GMGN_DRY_RUN=true
 GMGN_WALLET_ADDRESS=
 GMGN_API_KEY=
-GMGN_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+GMGN_PRIVATE_KEY=
 GMGN_ALLOW_AUTOMATED_TRADES=
 GMGN_EXECUTION_MODE=cli
 GMGN_API_HOST=https://openapi.gmgn.ai
@@ -193,11 +193,17 @@ Live unattended execution requires all of these:
 GMGN_DRY_RUN=false
 GMGN_WALLET_ADDRESS=your-wallet
 GMGN_API_KEY=your-gmgn-api-key
-GMGN_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+GMGN_PRIVATE_KEY=your-gmgn-cli-generated-private-key
 GMGN_ALLOW_AUTOMATED_TRADES=1
 ```
 
-`GMGN_API_KEY` is used for execution, but GMGN swaps also require signed authentication. `GMGN_PRIVATE_KEY` must be the GMGN OpenAPI request-signing private key in PEM format, not a Solana wallet private key. Generate the Ed25519 key pair for GMGN, submit the public key in the GMGN API application/dashboard, then set the PEM private key here.
+Generate the GMGN API key and signing private key with:
+
+```bash
+gmgn-cli config
+```
+
+`GMGN_PRIVATE_KEY` is the GMGN CLI generated signing key. It is not your Phantom, Solflare, Backpack, or hardware wallet private key. The GMGN API key must be bound to the wallet address used in `GMGN_WALLET_ADDRESS`.
 
 The executor is wired for:
 

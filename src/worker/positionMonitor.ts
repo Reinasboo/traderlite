@@ -5,6 +5,7 @@ import { GmgnExecutor } from "../execution/gmgn.js";
 import { TelegramNotifier } from "../notifications/telegramNotifier.js";
 import { evaluateExit } from "../strategy/exitStrategy.js";
 import { TraderDatabase } from "../store/database.js";
+import { isManuallyClosed, manualCloseSellPct } from "./manualClose.js";
 
 export function startPositionMonitor(
   config: AppConfig,
@@ -35,6 +36,23 @@ async function evaluatePosition(
   position: Position
 ): Promise<void> {
   if (activeExits.has(position.id)) {
+    return;
+  }
+
+  const currentBalance = await gmgn.tokenBalance(position.chain, position.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
+  if (isManuallyClosed(currentBalance)) {
+    const marketForClose = await gmgn.tokenSnapshot(position.chain, position.contract).catch(() => null);
+    const refreshed = marketForClose
+      ? { ...position, currentPriceUsd: marketForClose.priceUsd, peakPriceUsd: Math.max(position.peakPriceUsd, marketForClose.priceUsd), pnlPct: ((marketForClose.priceUsd - position.entryPriceUsd) / position.entryPriceUsd) * 100 }
+      : position;
+    db.recordExit(refreshed, "manual_close", manualCloseSellPct(refreshed));
+    db.logEvent("manual_close_detected", { positionId: position.id, token: position.contract, tokenBalance: currentBalance });
+    await notifier.send("Manual Close Detected", {
+      position: position.id,
+      token: position.contract,
+      remaining_pct: refreshed.remainingPct,
+      pnl_pct: refreshed.pnlPct.toFixed(2)
+    });
     return;
   }
 

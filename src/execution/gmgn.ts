@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createPrivateKey } from "node:crypto";
 import type { MarketSnapshot, Position, TradeIntent } from "../domain.js";
 
 export interface GmgnExecutorOptions {
@@ -222,7 +223,7 @@ export class GmgnExecutor {
     const { OpenApiClient } = await import("gmgn-cli/dist/client/OpenApiClient.js");
     return new OpenApiClient({
       apiKey: process.env[this.options.apiKeyEnv] as string,
-      privateKeyPem: process.env[this.options.privateKeyEnv]?.replace(/\\n/g, "\n"),
+      privateKeyPem: process.env[this.options.privateKeyEnv] ? normalizeGmgnPrivateKey(process.env[this.options.privateKeyEnv] as string) : undefined,
       host: this.options.apiHost
     });
   }
@@ -298,8 +299,8 @@ function walletForRun(options: GmgnExecutorOptions): string {
 function appendAutomationConfirmation(args: string[], options: GmgnExecutorOptions): void {
   if (!options.dryRun) {
     validateLiveCredentials(options);
-    if (process.env.GMGN_ALLOW_AUTOMATED_TRADES !== "1") {
-      throw new Error("Set GMGN_ALLOW_AUTOMATED_TRADES=1 for headless production execution.");
+    if (!truthy(process.env.GMGN_ALLOW_AUTOMATED_TRADES)) {
+      throw new Error("Set GMGN_ALLOW_AUTOMATED_TRADES=1 or true for headless production execution.");
     }
   }
 }
@@ -317,20 +318,46 @@ function validateLiveCredentials(options: GmgnExecutorOptions, requirePrivateKey
 }
 
 export function assertGmgnSigningKey(value: string, envName = "GMGN_PRIVATE_KEY"): void {
-  const normalized = value.replace(/\\n/g, "\n").trim();
-  if (!normalized.includes("-----BEGIN PRIVATE KEY-----") || !normalized.includes("-----END PRIVATE KEY-----")) {
+  const normalized = normalizeGmgnPrivateKey(value);
+  if (!normalized) {
     throw new Error(
-      `${envName} must be the GMGN OpenAPI request-signing private key in PEM format, not a Solana wallet private key. ` +
-      `Generate the Ed25519 key pair for GMGN, put the public key in the GMGN API application, and set ${envName} to the PEM private key.`
+      `${envName} is required for GMGN signed execution. Run gmgn-cli config to generate/apply the GMGN API key and signing private key.`
     );
+  }
+
+  if (normalized.includes("-----BEGIN")) {
+    try {
+      createPrivateKey(normalized);
+    } catch {
+      throw new Error(
+        `${envName} is not a valid GMGN PEM signing key. If you copied it into Railway, remove wrapping quotes and keep escaped newlines as \\n.`
+      );
+    }
   }
 }
 
+export function normalizeGmgnPrivateKey(value: string): string {
+  let normalized = value.trim();
+  if (
+    (normalized.startsWith('"') && normalized.endsWith('"')) ||
+    (normalized.startsWith("'") && normalized.endsWith("'"))
+  ) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+
+  return normalized.replace(/\\n/g, "\n").trim();
+}
+
+function truthy(value: string | undefined): boolean {
+  return value !== undefined && ["1", "true", "yes", "on"].includes(value.toLowerCase());
+}
+
 function executionEnv(options: GmgnExecutorOptions): NodeJS.ProcessEnv {
+  const privateKey = process.env[options.privateKeyEnv];
   return {
     ...process.env,
     GMGN_API_KEY: process.env[options.apiKeyEnv],
-    GMGN_PRIVATE_KEY: process.env[options.privateKeyEnv],
+    GMGN_PRIVATE_KEY: privateKey ? normalizeGmgnPrivateKey(privateKey) : undefined,
     GMGN_WALLET_ADDRESS: walletForRun(options)
   };
 }
