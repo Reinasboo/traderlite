@@ -74,6 +74,8 @@ GMGN_ORDER_POLL_ATTEMPTS=3
 GMGN_ORDER_POLL_INTERVAL_MS=5000
 GMGN_ATTACH_EXIT_ORDERS=true
 
+RISK_MAX_MARKET_CAP=2000000
+
 NOTIFY_TELEGRAM_ENABLED=false
 NOTIFY_TELEGRAM_CHAT_ID=
 ```
@@ -197,6 +199,14 @@ When `GMGN_ATTACH_EXIT_ORDERS=true`, new live buys also include GMGN native cond
 
 The GMGN orders are the hard execution backup. The local monitor remains responsible for dashboard state, alerts, manual-close detection, and the momentum take-profit rule.
 
+## Risk Rules
+
+Before any buy is reserved or submitted, the worker fetches a GMGN market snapshot. Tokens above `risk.max_market_cap` are rejected. The default cap is `$2,000,000`, and it can be overridden with:
+
+```env
+RISK_MAX_MARKET_CAP=2000000
+```
+
 ## Live Trading
 
 Live unattended execution requires all of these:
@@ -279,6 +289,7 @@ Set Railway environment variables from `.env`, especially:
 - `GMGN_ORDER_POLL_ATTEMPTS`
 - `GMGN_ORDER_POLL_INTERVAL_MS`
 - `GMGN_ATTACH_EXIT_ORDERS`
+- `RISK_MAX_MARKET_CAP`
 - `DASHBOARD_AUTH_ENABLED`
 - `DASHBOARD_USERNAME`
 - `DASHBOARD_PASSWORD`

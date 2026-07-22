@@ -6,7 +6,7 @@ import { detectTokens } from "../parser/tokenDetector.js";
 import { TraderDatabase } from "../store/database.js";
 import { findApprovedAccount } from "./accounts.js";
 import { resolveDelay, sleep } from "./delay.js";
-import { rejectionReason } from "./risk.js";
+import { marketRejectionReason, rejectionReason } from "./risk.js";
 import { startTelegramListener } from "./telegram.js";
 import { startPositionMonitor } from "./positionMonitor.js";
 
@@ -80,6 +80,29 @@ const client = await startTelegramListener(config, async (message) => {
       db.recordTrade(intent, reason.includes("Duplicate") ? "duplicate" : "rejected", undefined, reason);
       db.logEvent("trade_rejected", { token, reason });
       await notifier.send("Trade Rejected", { token: token.contract, reason });
+      continue;
+    }
+
+    const marketForRisk = await gmgn.tokenSnapshot(token.chain, token.contract).catch((error) => {
+      const messageText = error instanceof Error ? error.message : String(error);
+      db.logEvent("market_risk_check_failed", { token, error: messageText });
+      return null;
+    });
+    const marketReason = marketRejectionReason(config, marketForRisk);
+    if (marketReason) {
+      db.recordTrade(intent, "rejected", undefined, marketReason);
+      db.logEvent("trade_rejected", {
+        token,
+        reason: marketReason,
+        marketCapUsd: marketForRisk?.marketCapUsd,
+        liquidityUsd: marketForRisk?.liquidityUsd
+      });
+      await notifier.send("Trade Rejected", {
+        token: token.contract,
+        reason: marketReason,
+        market_cap_usd: marketForRisk?.marketCapUsd,
+        liquidity_usd: marketForRisk?.liquidityUsd
+      });
       continue;
     }
 
