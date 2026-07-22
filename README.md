@@ -24,7 +24,7 @@ The default config uses:
 - `GMGN_DRY_RUN=true`
 - `0.05 SOL` buy size
 - `500` slippage bps
-- `0.002 SOL` Solana priority fee
+- `0.001 SOL` Solana priority fee
 - duplicate protection enabled
 - read-only dashboard
 
@@ -135,7 +135,7 @@ approved_accounts:
     profile:
       amount: "0.05 SOL"
       slippage_bps: 500
-      priority_fee: "0.002 SOL"
+      priority_fee: "0.001 SOL"
       delay_ms: 0
   - username: "TraderTwo"
     enabled: true

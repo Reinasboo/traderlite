@@ -33,7 +33,7 @@ gmgn:
 trade:
   default_amount: "0.05 SOL"
   default_slippage_bps: 500
-  default_priority_fee: "0.002 SOL"
+  default_priority_fee: "0.001 SOL"
   default_delay_ms: 0
   duplicate_window_seconds: 86400
   exit_monitor_interval_ms: 5000
@@ -56,7 +56,7 @@ approved_accounts:
     profile:
       amount: "0.05 SOL"
       slippage_bps: 500
-      priority_fee: "0.002 SOL"
+      priority_fee: "0.001 SOL"
       delay_ms: 0
   - username: "TraderTwo"
     enabled: true

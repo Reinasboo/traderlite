@@ -36,7 +36,7 @@ describe("GmgnExecutor", () => {
       trader: { username: "TraderOne" },
       amount: "0.05 SOL",
       slippageBps: 500,
-      priorityFee: "0.002 SOL",
+      priorityFee: "0.001 SOL",
       delayMs: 0,
       messageId: "1",
       receivedAt: Date.now()
@@ -45,8 +45,8 @@ describe("GmgnExecutor", () => {
     const result = await gmgn.buy(intent);
     expect(result.confirmed).toBe(true);
     expect(result.status).toBe("dry-run");
-    expect(result.stdout).toContain("--priority-fee 0.002");
-    expect(result.stdout).toContain("--tip-fee 0.002");
+    expect(result.stdout).toContain("--priority-fee 0.001");
+    expect(result.stdout).toContain("--tip-fee 0.001");
     expect(result.stdout).toContain("--condition-orders");
     expect(result.stdout).toContain("\"price_scale\":\"400\"");
     expect(result.stdout).toContain("\"price_scale\":\"600\"");
