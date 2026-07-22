@@ -83,6 +83,14 @@ const client = await startTelegramListener(config, async (message) => {
       continue;
     }
 
+    const reserveStartedAt = Date.now();
+    if (!db.reserveToken(token, message.id)) {
+      db.recordTrade(intent, "duplicate", undefined, "Token already seen before. Duplicate posts are blocked.");
+      db.logEvent("duplicate", { token, messageId: message.id });
+      continue;
+    }
+    const reservedAt = Date.now();
+
     const marketForRisk = await gmgn.tokenSnapshot(token.chain, token.contract).catch((error) => {
       const messageText = error instanceof Error ? error.message : String(error);
       db.logEvent("market_risk_check_failed", { token, error: messageText });
@@ -91,6 +99,7 @@ const client = await startTelegramListener(config, async (message) => {
     const marketReason = marketRejectionReason(config, marketForRisk);
     if (marketReason) {
       db.recordTrade(intent, "rejected", undefined, marketReason);
+      db.markTokenReservation(token, "rejected", undefined, marketReason);
       db.logEvent("trade_rejected", {
         token,
         reason: marketReason,
@@ -105,14 +114,6 @@ const client = await startTelegramListener(config, async (message) => {
       });
       continue;
     }
-
-    const reserveStartedAt = Date.now();
-    if (!db.reserveToken(token, message.id)) {
-      db.recordTrade(intent, "duplicate", undefined, "Token already reserved or bought before.");
-      db.logEvent("duplicate", { token, messageId: message.id });
-      continue;
-    }
-    const reservedAt = Date.now();
 
     const delayMs = resolveDelay(profile.delay_ms);
     await sleep(delayMs);

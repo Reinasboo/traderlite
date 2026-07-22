@@ -207,6 +207,10 @@ Before any buy is reserved or submitted, the worker fetches a GMGN market snapsh
 RISK_MAX_MARKET_CAP=2000000
 ```
 
+Market-cap checks fail closed: if GMGN cannot return a market snapshot or the snapshot does not include market cap, the buy is rejected.
+
+Duplicate protection is permanent per `(chain, contract)`. Once a token has been seen and reserved, later posts of that same token are blocked even if the first attempt failed or was rejected.
+
 ## Live Trading
 
 Live unattended execution requires all of these:

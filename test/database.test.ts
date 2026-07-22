@@ -13,14 +13,14 @@ const token: DetectedToken = {
 };
 
 describe("TraderDatabase token reservations", () => {
-  it("allows retrying a token after a failed reservation", () => {
+  it("blocks retrying a token after a failed reservation", () => {
     const dir = mkdtempSync(join(tmpdir(), "trader-lite-"));
     let db: TraderDatabase | undefined;
     try {
       db = new TraderDatabase(join(dir, "test.sqlite"));
       expect(db.reserveToken(token, "1")).toBe(true);
       db.markTokenReservation(token, "failed", undefined, "infra failure");
-      expect(db.reserveToken(token, "2")).toBe(true);
+      expect(db.reserveToken(token, "2")).toBe(false);
     } finally {
       db?.close();
       rmSync(dir, { recursive: true, force: true });
@@ -34,6 +34,20 @@ describe("TraderDatabase token reservations", () => {
       db = new TraderDatabase(join(dir, "test.sqlite"));
       expect(db.reserveToken(token, "1")).toBe(true);
       db.markTokenReservation(token, "bought", "tx");
+      expect(db.reserveToken(token, "2")).toBe(false);
+    } finally {
+      db?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks retrying a token after it is marked rejected", () => {
+    const dir = mkdtempSync(join(tmpdir(), "trader-lite-"));
+    let db: TraderDatabase | undefined;
+    try {
+      db = new TraderDatabase(join(dir, "test.sqlite"));
+      expect(db.reserveToken(token, "1")).toBe(true);
+      db.markTokenReservation(token, "rejected", undefined, "Market cap too high.");
       expect(db.reserveToken(token, "2")).toBe(false);
     } finally {
       db?.close();

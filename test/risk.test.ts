@@ -30,4 +30,14 @@ describe("market risk checks", () => {
     expect(marketRejectionReason(config, market(2_000_000))).toBeNull();
     expect(marketRejectionReason(config, market(500_000))).toBeNull();
   });
+
+  it("rejects when market cap cannot be verified", () => {
+    expect(marketRejectionReason(config, null)).toMatch(/unable to verify market cap/i);
+    expect(marketRejectionReason(config, {
+      chain: "solana",
+      contract: "token",
+      priceUsd: 0.001,
+      sampledAt: Date.now()
+    })).toMatch(/did not include market cap/i);
+  });
 });

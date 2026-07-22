@@ -37,14 +37,6 @@ export class TraderDatabase {
       const result = this.db.prepare(`
         insert into token_reservations (chain, contract, message_id, status, created_at)
         values (?, ?, ?, 'reserved', ?)
-        on conflict(chain, contract) do update set
-          message_id = excluded.message_id,
-          status = 'reserved',
-          tx_hash = null,
-          error = null,
-          created_at = excluded.created_at,
-          updated_at = null
-        where token_reservations.status = 'failed'
       `).run(token.chain, token.contract, messageId, Date.now());
       return result.changes > 0;
     } catch (error) {
@@ -55,7 +47,7 @@ export class TraderDatabase {
     }
   }
 
-  markTokenReservation(token: DetectedToken, status: "bought" | "failed", txHash?: string, error?: string): void {
+  markTokenReservation(token: DetectedToken, status: "bought" | "failed" | "rejected", txHash?: string, error?: string): void {
     this.db.prepare(`
       update token_reservations
       set status = ?, tx_hash = ?, error = ?, updated_at = ?

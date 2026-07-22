@@ -7,6 +7,8 @@ import { evaluateExit } from "../strategy/exitStrategy.js";
 import { TraderDatabase } from "../store/database.js";
 import { isManuallyClosed, manualCloseSellPct } from "./manualClose.js";
 
+const EXIT_FAILURE_RETRY_COOLDOWN_MS = 30_000;
+
 export function startPositionMonitor(
   config: AppConfig,
   db: TraderDatabase,
@@ -15,9 +17,10 @@ export function startPositionMonitor(
   notifier: TelegramNotifier
 ): NodeJS.Timeout {
   const activeExits = new Set<number>();
+  const nextExitAttemptAt = new Map<number, number>();
   const run = async () => {
     const positions = db.openPositions();
-    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, notifier, activeExits, position)));
+    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, notifier, activeExits, nextExitAttemptAt, position)));
   };
 
   void run();
@@ -33,6 +36,7 @@ async function evaluatePosition(
   logger: pino.Logger,
   notifier: TelegramNotifier,
   activeExits: Set<number>,
+  nextExitAttemptAt: Map<number, number>,
   position: Position
 ): Promise<void> {
   if (activeExits.has(position.id)) {
@@ -67,6 +71,12 @@ async function evaluatePosition(
   const decision = evaluateExit(refreshed, market, config);
 
   if (!decision) {
+    return;
+  }
+
+  const retryAt = nextExitAttemptAt.get(position.id) ?? 0;
+  if (Date.now() < retryAt) {
+    db.logEvent("exit_retry_delayed", { positionId: position.id, reason: decision.reason, retryAt });
     return;
   }
 
@@ -108,6 +118,7 @@ async function evaluatePosition(
         gmgnConfirmationMs: result.confirmationMs
       }
     });
+    nextExitAttemptAt.delete(position.id);
     await notifier.send("Exit Confirmed", {
       position: position.id,
       token: position.contract,
@@ -120,6 +131,7 @@ async function evaluatePosition(
     const message = error instanceof Error ? error.message : String(error);
     db.recordExit(refreshed, decision.reason, decision.sellPct, undefined, message);
     db.logEvent("exit_failed", { positionId: position.id, reason: decision.reason, error: message });
+    nextExitAttemptAt.set(position.id, Date.now() + EXIT_FAILURE_RETRY_COOLDOWN_MS);
     await notifier.send("Exit Failed", { position: position.id, token: position.contract, reason: decision.reason, error: message });
     logger.error({ positionId: position.id, error: message }, "exit failed");
   } finally {

@@ -12,10 +12,14 @@ export function rejectionReason(config: AppConfig, token: DetectedToken): string
 
 export function marketRejectionReason(config: AppConfig, market: MarketSnapshot | null): string | null {
   if (!market) {
-    return null;
+    return "Unable to verify market cap from GMGN. Buy rejected.";
   }
 
-  if (market.marketCapUsd !== undefined && market.marketCapUsd > config.risk.max_market_cap) {
+  if (market.marketCapUsd === undefined) {
+    return "GMGN market snapshot did not include market cap. Buy rejected.";
+  }
+
+  if (market.marketCapUsd > config.risk.max_market_cap) {
     return `Market cap $${market.marketCapUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} is above the $${config.risk.max_market_cap.toLocaleString("en-US", { maximumFractionDigits: 0 })} limit.`;
   }
 
