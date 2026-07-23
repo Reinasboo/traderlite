@@ -2,7 +2,9 @@ node_modules/
 dist/
 .next/
 .agents/
+.secrets/
 .env
+.env2
 config.yaml
 *.log
 *.sqlite
