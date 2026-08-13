@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
-import type { MarketSnapshot, Position, TradeIntent } from "../domain.js";
+import type { ExitStrategy, MarketSnapshot, Position, TradeIntent } from "../domain.js";
 
 export interface GmgnExecutorOptions {
   path: string;
@@ -14,13 +14,7 @@ export interface GmgnExecutorOptions {
   orderPollIntervalMs: number;
   defaultSlippageBps: number;
   attachExitOrders: boolean;
-  exitStrategy: {
-    stop_loss_pct: number;
-    first_take_profit_multiple: number;
-    second_take_profit_multiple: number;
-    take_profit_sell_pct: number;
-    trailing_drawdown_pct: number;
-  };
+  exitStrategy: ExitStrategy;
 }
 
 export interface ExecutionResult {
@@ -58,7 +52,7 @@ export class GmgnExecutor {
 
     appendPriorityArgs(args, intent.token.chain, intent.priorityFee);
     appendAntiMev(args, intent.token.chain);
-    appendExitConditionOrders(args, this.options);
+    appendExitConditionOrders(args, this.options, intent.exitStrategy);
     appendConditionOrderFeeArgs(args, intent.token.chain, intent.priorityFee, this.options);
     appendAutomationConfirmation(args, this.options);
 
@@ -397,7 +391,7 @@ function appendConditionOrderFeeArgs(args: string[], chain: string, priorityFee:
 }
 
 function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: string, amount: string, options: GmgnExecutorOptions): Record<string, unknown> {
-  const conditionOrders = buildExitConditionOrders(options);
+  const conditionOrders = buildExitConditionOrders(options, intent.exitStrategy);
   return {
     chain: toGmgnChain(intent.token.chain),
     from_address: fromAddress,
@@ -414,17 +408,16 @@ function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: 
   };
 }
 
-function appendExitConditionOrders(args: string[], options: GmgnExecutorOptions): void {
-  const conditionOrders = buildExitConditionOrders(options);
+function appendExitConditionOrders(args: string[], options: GmgnExecutorOptions, strategy: ExitStrategy): void {
+  const conditionOrders = buildExitConditionOrders(options, strategy);
   if (!conditionOrders) return;
 
   args.push("--condition-orders", JSON.stringify(conditionOrders), "--sell-ratio-type", "hold_amount");
 }
 
-function buildExitConditionOrders(options: GmgnExecutorOptions): Array<Record<string, string>> | null {
+function buildExitConditionOrders(options: GmgnExecutorOptions, strategy: ExitStrategy): Array<Record<string, string>> | null {
   if (!options.attachExitOrders) return null;
 
-  const strategy = options.exitStrategy;
   const firstProfitScale = profitScaleFromMultiple(strategy.first_take_profit_multiple);
   const secondProfitScale = profitScaleFromMultiple(strategy.second_take_profit_multiple);
   const sellRatio = percentString(strategy.take_profit_sell_pct);

@@ -35,21 +35,30 @@ startPositionMonitor(config, db, gmgn, logger, notifier);
 
 const client = await startTelegramListener(config, async (message) => {
   const handlerStartedAt = Date.now();
+  const tokens = detectTokens(message.text);
   db.logEvent("message_observed", {
     messageId: message.id,
     chatId: message.chatId,
     sender: message.sender,
     textPreview: message.text.slice(0, 160),
-    textLength: message.text.length
+    textLength: message.text.length,
+    tokenCount: tokens.length
   });
   const approvedAccount = findApprovedAccount(config, message.sender, message.chatId);
 
   if (!approvedAccount) {
-    db.logEvent("skipped", { messageId: message.id, chatId: message.chatId, sender: message.sender, reason: "sender_not_approved" });
+    db.logEvent("skipped", { messageId: message.id, chatId: message.chatId, sender: message.sender, reason: "sender_not_approved", tokenCount: tokens.length });
+    if (tokens.length > 0) {
+      logger.warn({
+        messageId: message.id,
+        chatId: message.chatId,
+        sender: message.sender,
+        tokens
+      }, "token message skipped because sender is not approved");
+    }
     return;
   }
 
-  const tokens = detectTokens(message.text);
   const parsedAt = Date.now();
   if (tokens.length === 0) {
     db.logEvent("skipped", {
@@ -58,10 +67,20 @@ const client = await startTelegramListener(config, async (message) => {
       latencyMs: parsedAt - message.receivedAt,
       parseMs: parsedAt - handlerStartedAt
     });
+    logger.info({ messageId: message.id, chatId: message.chatId, sender: message.sender }, "approved sender message had no contract detected");
     return;
   }
 
   const profile = profileForAccount(config, approvedAccount);
+  logger.info({
+    messageId: message.id,
+    chatId: message.chatId,
+    sender: message.sender,
+    tokens,
+    slippageBps: profile.slippage_bps,
+    priorityFee: profile.priority_fee,
+    exitStrategy: profile.exit_strategy
+  }, "approved token message detected");
 
   for (const token of tokens) {
     const reason = rejectionReason(config, token);
@@ -72,6 +91,7 @@ const client = await startTelegramListener(config, async (message) => {
       slippageBps: profile.slippage_bps,
       priorityFee: profile.priority_fee,
       delayMs: profile.delay_ms,
+      exitStrategy: profile.exit_strategy,
       messageId: message.id,
       receivedAt: message.receivedAt
     };

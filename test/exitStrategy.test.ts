@@ -72,4 +72,18 @@ describe("evaluateExit", () => {
   it("does not momentum take profit below 5x", () => {
     expect(evaluateExit(position({ tp5Taken: true, trailingActive: true }), market(4.5, -50), config)).toBeNull();
   });
+
+  it("uses a position-scoped exit strategy when present", () => {
+    const scoped = position({
+      exitStrategy: {
+        ...config.trade.exit_strategy,
+        stop_loss_pct: -30,
+        first_take_profit_multiple: 20
+      }
+    });
+
+    expect(evaluateExit(scoped, market(0.7), config)?.reason).toBe("stop_loss");
+    expect(evaluateExit(scoped, market(5), config)).toBeNull();
+    expect(evaluateExit(scoped, market(20), config)).toMatchObject({ reason: "take_profit_5x", sellPct: 50 });
+  });
 });

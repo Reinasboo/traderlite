@@ -8,7 +8,7 @@ export interface ExitDecision {
 }
 
 export function evaluateExit(position: Position, market: MarketSnapshot, config: AppConfig): ExitDecision | null {
-  const strategy = config.trade.exit_strategy;
+  const strategy = position.exitStrategy ?? config.trade.exit_strategy;
   const multiple = market.priceUsd / position.entryPriceUsd;
   const pnlPct = (multiple - 1) * 100;
   const peakPrice = Math.max(position.peakPriceUsd, market.priceUsd);

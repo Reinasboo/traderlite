@@ -85,9 +85,9 @@ export class TraderDatabase {
       insert into positions (
         chain, contract, trader_username, trader_id, entry_price_usd, current_price_usd,
         peak_price_usd, amount, token_quantity, investment_usd, remaining_pct, status,
-        entry_tx_hash, pnl_pct, pnl_usd, realized_pnl_pct, realized_pnl_usd,
+        entry_tx_hash, pnl_pct, pnl_usd, realized_pnl_pct, realized_pnl_usd, exit_strategy_json,
         tp5_taken, tp7_taken, trailing_active, opened_at
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, 0, 0, 0, ?)
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, ?, 0, 0, 0, ?)
     `).run(
       intent.token.chain,
       intent.token.contract,
@@ -100,6 +100,7 @@ export class TraderDatabase {
       tokenQuantity ?? null,
       investmentUsd ?? null,
       txHash ?? null,
+      JSON.stringify(intent.exitStrategy),
       Date.now()
     );
 
@@ -277,6 +278,7 @@ export class TraderDatabase {
         pnl_usd real,
         realized_pnl_pct real not null default 0,
         realized_pnl_usd real not null default 0,
+        exit_strategy_json text,
         tp5_taken integer not null default 0,
         tp7_taken integer not null default 0,
         trailing_active integer not null default 0,
@@ -317,6 +319,7 @@ export class TraderDatabase {
     addColumnIfMissing(this.db, "positions", "investment_usd", "real");
     addColumnIfMissing(this.db, "positions", "pnl_usd", "real");
     addColumnIfMissing(this.db, "positions", "realized_pnl_usd", "real not null default 0");
+    addColumnIfMissing(this.db, "positions", "exit_strategy_json", "text");
   }
 }
 
@@ -340,6 +343,7 @@ interface DbPosition {
   pnl_usd: number | null;
   realized_pnl_pct: number;
   realized_pnl_usd: number;
+  exit_strategy_json: string | null;
   tp5_taken: number;
   tp7_taken: number;
   trailing_active: number;
@@ -391,12 +395,22 @@ function positionFromRow(row: DbPosition): Position {
     pnlUsd: row.pnl_usd ?? undefined,
     realizedPnlPct: row.realized_pnl_pct,
     realizedPnlUsd: row.realized_pnl_usd,
+    exitStrategy: parseExitStrategy(row.exit_strategy_json),
     tp5Taken: Boolean(row.tp5_taken),
     tp7Taken: Boolean(row.tp7_taken),
     trailingActive: Boolean(row.trailing_active),
     openedAt: row.opened_at,
     closedAt: row.closed_at ?? undefined
   };
+}
+
+function parseExitStrategy(value: string | null): Position["exitStrategy"] {
+  if (!value) return undefined;
+  try {
+    return JSON.parse(value) as Position["exitStrategy"];
+  } catch {
+    return undefined;
+  }
 }
 
 function addColumnIfMissing(db: Database.Database, table: string, column: string, definition: string): void {

@@ -42,4 +42,42 @@ describe("findApprovedAccount", () => {
 
     expect(profileForAccount(fullConfig, fullConfig.approved_accounts[0]).priority_fee).toBe("0.001 SOL");
   });
+
+  it("allows account profiles to override exit strategy without changing global defaults", () => {
+    const fullConfig = {
+      trade: {
+        default_amount: "0.05 SOL",
+        default_slippage_bps: 500,
+        default_priority_fee: "0.001 SOL",
+        default_delay_ms: 0,
+        exit_strategy: {
+          stop_loss_pct: -60,
+          first_take_profit_multiple: 5,
+          second_take_profit_multiple: 7,
+          take_profit_sell_pct: 50,
+          trailing_drawdown_pct: -50,
+          momentum_take_profit_enabled: true,
+          momentum_min_multiple: 5,
+          momentum_negative_change_5m_pct: -15
+        }
+      },
+      approved_accounts: [{
+        username: "charlieponzu",
+        enabled: true,
+        profile: {
+          exit_strategy: {
+            stop_loss_pct: -30,
+            first_take_profit_multiple: 20
+          }
+        }
+      }]
+    } as AppConfig;
+
+    expect(profileForAccount(fullConfig, fullConfig.approved_accounts[0]).exit_strategy).toMatchObject({
+      stop_loss_pct: -30,
+      first_take_profit_multiple: 20,
+      second_take_profit_multiple: 7,
+      take_profit_sell_pct: 50
+    });
+  });
 });

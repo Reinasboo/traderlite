@@ -3,6 +3,17 @@ export type TradeStatus = "bought" | "sold" | "failed" | "rejected" | "skipped" 
 export type PositionStatus = "open" | "closed";
 export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "trailing_stop" | "momentum_take_profit" | "manual_close";
 
+export interface ExitStrategy {
+  stop_loss_pct: number;
+  first_take_profit_multiple: number;
+  second_take_profit_multiple: number;
+  take_profit_sell_pct: number;
+  trailing_drawdown_pct: number;
+  momentum_take_profit_enabled: boolean;
+  momentum_min_multiple: number;
+  momentum_negative_change_5m_pct: number;
+}
+
 export interface DetectedToken {
   chain: Chain;
   contract: string;
@@ -23,6 +34,7 @@ export interface TradeIntent {
   slippageBps: number;
   priorityFee: string;
   delayMs: number | "random";
+  exitStrategy: ExitStrategy;
   messageId: string;
   receivedAt: number;
 }
@@ -60,6 +72,7 @@ export interface Position {
   pnlUsd?: number;
   realizedPnlPct: number;
   realizedPnlUsd?: number;
+  exitStrategy?: ExitStrategy;
   tp5Taken: boolean;
   tp7Taken: boolean;
   trailingActive: boolean;

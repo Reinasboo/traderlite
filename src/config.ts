@@ -2,12 +2,25 @@ import { readFileSync } from "node:fs";
 import "dotenv/config";
 import YAML from "yaml";
 import { z } from "zod";
+import type { ExitStrategy } from "./domain.js";
+
+const ExitStrategySchema = z.object({
+  stop_loss_pct: z.number().max(0).default(-60),
+  first_take_profit_multiple: z.number().positive().default(5),
+  second_take_profit_multiple: z.number().positive().default(7),
+  take_profit_sell_pct: z.number().positive().max(100).default(50),
+  trailing_drawdown_pct: z.number().negative().default(-50),
+  momentum_take_profit_enabled: z.boolean().default(true),
+  momentum_min_multiple: z.number().positive().default(5),
+  momentum_negative_change_5m_pct: z.number().negative().default(-15)
+});
 
 const ProfileSchema = z.object({
   amount: z.string().min(1),
   slippage_bps: z.number().int().min(0).max(10_000),
   priority_fee: z.string().min(1),
-  delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0)
+  delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0),
+  exit_strategy: ExitStrategySchema.partial().optional()
 });
 
 const ConfigSchema = z.object({
@@ -54,16 +67,7 @@ const ConfigSchema = z.object({
     default_delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0),
     duplicate_window_seconds: z.number().int().positive().default(86_400),
     exit_monitor_interval_ms: z.number().int().positive().default(5000),
-    exit_strategy: z.object({
-      stop_loss_pct: z.number().max(0).default(-60),
-      first_take_profit_multiple: z.number().positive().default(5),
-      second_take_profit_multiple: z.number().positive().default(7),
-      take_profit_sell_pct: z.number().positive().max(100).default(50),
-      trailing_drawdown_pct: z.number().negative().default(-50),
-      momentum_take_profit_enabled: z.boolean().default(true),
-      momentum_min_multiple: z.number().positive().default(5),
-      momentum_negative_change_5m_pct: z.number().negative().default(-15)
-    }).default({
+    exit_strategy: ExitStrategySchema.default({
       stop_loss_pct: -60,
       first_take_profit_multiple: 5,
       second_take_profit_multiple: 7,
@@ -93,7 +97,7 @@ const ConfigSchema = z.object({
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
-export type AccountProfile = z.infer<typeof ProfileSchema>;
+export type AccountProfile = Omit<z.infer<typeof ProfileSchema>, "exit_strategy"> & { exit_strategy: ExitStrategy };
 
 export function loadConfig(path = process.env.CONFIG_PATH ?? "config.example.yaml"): AppConfig {
   const raw = process.env.CONFIG_YAML?.trim() ? process.env.CONFIG_YAML : readFileSync(path, "utf8");
@@ -105,7 +109,11 @@ export function profileForAccount(config: AppConfig, account: AppConfig["approve
     amount: account.profile.amount ?? config.trade.default_amount,
     slippage_bps: account.profile.slippage_bps ?? config.trade.default_slippage_bps,
     priority_fee: account.profile.priority_fee ?? config.trade.default_priority_fee,
-    delay_ms: account.profile.delay_ms ?? config.trade.default_delay_ms
+    delay_ms: account.profile.delay_ms ?? config.trade.default_delay_ms,
+    exit_strategy: {
+      ...config.trade.exit_strategy,
+      ...account.profile.exit_strategy
+    }
   };
 }
 
