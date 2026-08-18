@@ -30,11 +30,22 @@ const gmgn = new GmgnExecutor({
   exitStrategy: config.trade.exit_strategy
 });
 let firstLiveTradeObserved = false;
+const workerStartedAt = Date.now();
+const processedLiveMessages = new Set<string>();
+const telegramPollIntervalMs = Number(process.env.TELEGRAM_POLL_INTERVAL_MS ?? 1000);
 
 logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length }, "starting telegram alpha copy trader");
 startPositionMonitor(config, db, gmgn, logger, notifier);
 
-const client = await startTelegramListener(config, async (message) => {
+const client = await startTelegramListener(config, handleLiveMessage);
+
+async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGroupMessages>>[number]): Promise<void> {
+  const messageKey = `${message.chatId}:${message.id}`;
+  if (processedLiveMessages.has(messageKey)) {
+    return;
+  }
+  processedLiveMessages.add(messageKey);
+
   const handlerStartedAt = Date.now();
   const tokens = detectTokens(message.text);
   const observedPayload = {
@@ -275,7 +286,7 @@ const client = await startTelegramListener(config, async (message) => {
       logger.error({ error: messageText, token }, "trade failed");
     }
   }
-});
+}
 
 const me = await client.getMe();
 notifier.setClient(client);
@@ -319,6 +330,7 @@ await notifier.send("Trader Lite Connected", {
   groups: config.telegram.groups.filter((group) => group.enabled).length,
   approved_accounts: config.approved_accounts.filter((account) => account.enabled).length
 });
+startLivePolling();
 
 function tokenQuantityFromBuyResult(outputToken: string | undefined, outputAmount: string | undefined, outputTokenDecimals: number | undefined, contract: string): number | undefined {
   if (!outputAmount || outputTokenDecimals === undefined || outputToken !== contract) {
@@ -326,4 +338,32 @@ function tokenQuantityFromBuyResult(outputToken: string | undefined, outputAmoun
   }
 
   return Number(outputAmount) / 10 ** outputTokenDecimals;
+}
+
+function startLivePolling(): void {
+  let polling = false;
+  setInterval(() => {
+    if (polling) return;
+    polling = true;
+    void pollRecentLiveMessages()
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        db.logEvent("telegram_poll_failed", { error: message });
+        logger.error({ error: message }, "telegram live poll failed");
+      })
+      .finally(() => {
+        polling = false;
+      });
+  }, telegramPollIntervalMs).unref();
+  logger.info({ intervalMs: telegramPollIntervalMs }, "telegram live polling fallback started");
+}
+
+async function pollRecentLiveMessages(): Promise<void> {
+  const messages = await readRecentGroupMessages(client, config, 25);
+  for (const message of messages) {
+    if (!message.messageAt || message.messageAt < workerStartedAt) {
+      continue;
+    }
+    await handleLiveMessage(message);
+  }
 }
