@@ -29,18 +29,20 @@ export class TraderDatabase {
     textPreview: string;
     textLength: number;
     tokenCount: number;
+    messageAt?: number;
     backfill?: boolean;
   }): void {
     this.db.prepare(`
       insert into telegram_messages (
         chat_id, message_id, sender_json, text_preview, text_length, token_count,
-        backfill, observed_at
-      ) values (?, ?, ?, ?, ?, ?, ?, ?)
+        message_at, backfill, observed_at
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
       on conflict(chat_id, message_id) do update set
         sender_json = excluded.sender_json,
         text_preview = excluded.text_preview,
         text_length = excluded.text_length,
         token_count = excluded.token_count,
+        message_at = coalesce(excluded.message_at, telegram_messages.message_at),
         backfill = case when telegram_messages.backfill = 0 then 0 else excluded.backfill end,
         observed_at = max(telegram_messages.observed_at, excluded.observed_at)
     `).run(
@@ -50,6 +52,7 @@ export class TraderDatabase {
       message.textPreview,
       message.textLength,
       message.tokenCount,
+      message.messageAt ?? null,
       message.backfill ? 1 : 0,
       Date.now()
     );
@@ -257,9 +260,10 @@ export class TraderDatabase {
         textPreview: row.text_preview,
         textLength: row.text_length,
         tokenCount: row.token_count,
+        messageAt: row.message_at,
         backfill: Boolean(row.backfill)
       }),
-      created_at: row.observed_at
+      created_at: row.message_at ?? row.observed_at
     }));
     return { todayTrades: todayTrades.count, openPositions: openPositions.count, closedPositions: closedPositions.count, realizedPnlPct: realizedPnl.value, realizedPnlUsd: realizedPnlUsd.value, open, closed, trades, exits, events, messages };
   }
@@ -274,7 +278,7 @@ export class TraderDatabase {
     return this.db.prepare(`
       select * from telegram_messages
       where chat_id in (${placeholders})
-      order by observed_at desc
+      order by coalesce(message_at, observed_at) desc, observed_at desc
       limit 500
     `).all(...filters) as DbTelegramMessage[];
   }
@@ -329,6 +333,7 @@ export class TraderDatabase {
         text_preview text not null,
         text_length integer not null,
         token_count integer not null,
+        message_at integer,
         backfill integer not null default 0,
         observed_at integer not null,
         unique(chat_id, message_id)
@@ -396,6 +401,7 @@ export class TraderDatabase {
     addColumnIfMissing(this.db, "positions", "pnl_usd", "real");
     addColumnIfMissing(this.db, "positions", "realized_pnl_usd", "real not null default 0");
     addColumnIfMissing(this.db, "positions", "exit_strategy_json", "text");
+    addColumnIfMissing(this.db, "telegram_messages", "message_at", "integer");
   }
 }
 
@@ -487,6 +493,7 @@ interface DbTelegramMessage {
   text_preview: string;
   text_length: number;
   token_count: number;
+  message_at: number | null;
   backfill: number;
   observed_at: number;
 }

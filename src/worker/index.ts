@@ -43,7 +43,8 @@ const client = await startTelegramListener(config, async (message) => {
     sender: message.sender,
     textPreview: message.text.slice(0, 160),
     textLength: message.text.length,
-    tokenCount: tokens.length
+    tokenCount: tokens.length,
+    messageAt: message.messageAt
   };
   db.recordTelegramMessage(observedPayload);
   db.logEvent("message_observed", observedPayload);
@@ -220,6 +221,7 @@ for (const message of recentMessages) {
     textPreview: message.text.slice(0, 240),
     textLength: message.text.length,
     tokenCount: tokens.length,
+    messageAt: message.messageAt,
     backfill: true
   });
 }

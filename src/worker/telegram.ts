@@ -8,6 +8,7 @@ export type TelegramMessageHandler = (message: {
   id: string;
   chatId: string;
   text: string;
+  messageAt?: number;
   sender: {
     username?: string;
     telegramId?: string;
@@ -40,15 +41,21 @@ export async function startTelegramListener(config: AppConfig, handler: Telegram
   }
 
   const chatFilters = await resolveChatFilters(client, config);
+  const enabledChatIds = new Set(config.telegram.groups.filter((group) => group.enabled).flatMap((group) => normalizeChatIdVariants(group.id)));
 
   client.addEventHandler(async (event) => {
     try {
       const message = event.message;
+      const chatId = normalizeChatId(String(message.chatId ?? ""));
+      if (enabledChatIds.size > 0 && !enabledChatIds.has(chatId)) {
+        return;
+      }
+
       await handler(await observedMessageFromTelegram(message));
     } catch (error) {
       console.error("Telegram message handler failed:", error);
     }
-  }, new NewMessage(chatFilters.length > 0 ? { chats: chatFilters } : {}));
+  }, new NewMessage({}));
 
   return client;
 }
@@ -74,6 +81,8 @@ export async function readRecentGroupMessages(client: TelegramClient, config: Ap
 async function observedMessageFromTelegram(message: {
   id?: unknown;
   chatId?: unknown;
+  senderId?: { toString(): string };
+  date?: unknown;
   message?: string;
   getSender(): Promise<unknown>;
 }): Promise<TelegramObservedMessage> {
@@ -82,11 +91,12 @@ async function observedMessageFromTelegram(message: {
 
   return {
     id: String(message.id),
-    chatId: String(message.chatId ?? ""),
+    chatId: normalizeChatId(String(message.chatId ?? "")),
     text: message.message ?? "",
+    messageAt: messageDateMs(message.date),
     sender: {
       username: senderLike.username,
-      telegramId: senderLike.id?.toString(),
+      telegramId: senderLike.id?.toString() ?? message.senderId?.toString(),
       displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
     },
     receivedAt: Date.now()
@@ -132,6 +142,35 @@ async function resolveChatFilters(client: TelegramClient, config: AppConfig): Pr
 
 function normalizeTitle(title: string): string {
   return title.replace(/[’‘]/g, "'").trim().toLowerCase();
+}
+
+function normalizeChatId(chatId: string): string {
+  const trimmed = chatId.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("-100")) return trimmed;
+  if (/^\d+$/.test(trimmed)) return `-100${trimmed}`;
+  return trimmed.toLowerCase();
+}
+
+function normalizeChatIdVariants(chatId: string | number): string[] {
+  const normalized = normalizeChatId(String(chatId));
+  if (!normalized) return [];
+  if (normalized.startsWith("-100")) {
+    return [normalized, normalized.slice(4)];
+  }
+  return [normalized];
+}
+
+function messageDateMs(date: unknown): number | undefined {
+  if (typeof date === "number") {
+    return date > 1_000_000_000_000 ? date : date * 1000;
+  }
+
+  if (date instanceof Date) {
+    return date.getTime();
+  }
+
+  return undefined;
 }
 
 async function promptValue(label: string): Promise<string> {
