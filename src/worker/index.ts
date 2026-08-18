@@ -32,7 +32,7 @@ const gmgn = new GmgnExecutor({
 let firstLiveTradeObserved = false;
 const workerStartedAt = Date.now();
 const processedLiveMessages = new Set<string>();
-const telegramPollIntervalMs = Number(process.env.TELEGRAM_POLL_INTERVAL_MS ?? 1000);
+const telegramPollIntervalMs = Number(process.env.TELEGRAM_POLL_INTERVAL_MS ?? 10000);
 
 logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length }, "starting telegram alpha copy trader");
 startPositionMonitor(config, db, gmgn, logger, notifier);
@@ -359,7 +359,7 @@ function startLivePolling(): void {
 }
 
 async function pollRecentLiveMessages(): Promise<void> {
-  const messages = await readRecentGroupMessages(client, config, 25);
+  const messages = await readRecentGroupMessages(client, config, 5);
   for (const message of messages) {
     if (!message.messageAt || message.messageAt < workerStartedAt) {
       continue;

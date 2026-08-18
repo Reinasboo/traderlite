@@ -253,6 +253,7 @@ export class TraderDatabase {
       select type, payload_json, created_at
       from events
       where type in (
+        'message_observed',
         'contract_message_observed',
         'contract_message_skipped',
         'approved_token_message_detected',
