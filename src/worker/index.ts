@@ -30,7 +30,6 @@ const gmgn = new GmgnExecutor({
   exitStrategy: config.trade.exit_strategy
 });
 let firstLiveTradeObserved = false;
-const startupRecoveryMaxAgeMs = Number(process.env.STARTUP_RECOVERY_MAX_AGE_MS ?? 10 * 60 * 1000);
 
 logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length }, "starting telegram alpha copy trader");
 startPositionMonitor(config, db, gmgn, logger, notifier);
@@ -79,13 +78,13 @@ const client = await startTelegramListener(config, async (message) => {
   }
 
   if (!approvedAccount) {
-    db.logEvent("contract_message_skipped", {
-      ...baseDecisionPayload,
-      approved: false,
-      reason: "sender_not_approved",
-      action: "no_trade"
-    });
     if (tokens.length > 0) {
+      db.logEvent("contract_message_skipped", {
+        ...baseDecisionPayload,
+        approved: false,
+        reason: "sender_not_approved",
+        action: "no_trade"
+      });
       logger.warn({ messageId: message.id, chatId: message.chatId, sender: message.sender, tokens }, "token message skipped because sender is not approved");
     }
     return;
@@ -307,10 +306,6 @@ for (const message of recentMessages) {
       textPreview: message.text.slice(0, 160),
       messageAt: message.messageAt
     });
-
-    if (approvedAccount && isRecoverableStartupMessage(message.messageAt, startupRecoveryMaxAgeMs)) {
-      await recoverStartupTrade(message, tokens, approvedAccount);
-    }
   }
 }
 db.logEvent("telegram_connected", {
@@ -331,152 +326,4 @@ function tokenQuantityFromBuyResult(outputToken: string | undefined, outputAmoun
   }
 
   return Number(outputAmount) / 10 ** outputTokenDecimals;
-}
-
-function isRecoverableStartupMessage(messageAt: number | undefined, maxAgeMs: number): boolean {
-  return Boolean(messageAt && Date.now() - messageAt <= maxAgeMs);
-}
-
-async function recoverStartupTrade(
-  message: Awaited<ReturnType<typeof readRecentGroupMessages>>[number],
-  tokens: ReturnType<typeof detectTokens>,
-  approvedAccount: NonNullable<ReturnType<typeof findApprovedAccount>>
-): Promise<void> {
-  const profile = profileForAccount(config, approvedAccount);
-  db.logEvent("startup_recovery_contract_detected", {
-    messageId: message.id,
-    chatId: message.chatId,
-    sender: message.sender,
-    tokens,
-    tokenCount: tokens.length,
-    matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-    action: "recover_recent_contract",
-    messageAt: message.messageAt
-  });
-
-  for (const token of tokens) {
-    const intent = {
-      token,
-      trader: message.sender,
-      amount: profile.amount,
-      slippageBps: profile.slippage_bps,
-      priorityFee: profile.priority_fee,
-      delayMs: profile.delay_ms,
-      exitStrategy: profile.exit_strategy,
-      messageId: message.id,
-      receivedAt: message.messageAt ?? Date.now()
-    };
-
-    const reason = rejectionReason(config, token);
-    if (reason) {
-      db.recordTrade(intent, reason.includes("Duplicate") ? "duplicate" : "rejected", undefined, reason);
-      db.logEvent("contract_message_skipped", {
-        messageId: message.id,
-        chatId: message.chatId,
-        sender: message.sender,
-        tokens,
-        token,
-        tokenCount: tokens.length,
-        approved: true,
-        matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-        reason,
-        action: "startup_recovery_rejected",
-        messageAt: message.messageAt
-      });
-      await notifier.send("Trade Rejected", { token: token.contract, reason });
-      continue;
-    }
-
-    if (!db.reserveToken(token, message.id)) {
-      db.recordTrade(intent, "duplicate", undefined, "Token already seen before. Duplicate posts are blocked.");
-      db.logEvent("contract_message_skipped", {
-        messageId: message.id,
-        chatId: message.chatId,
-        sender: message.sender,
-        tokens,
-        token,
-        tokenCount: tokens.length,
-        approved: true,
-        matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-        reason: "duplicate_contract",
-        action: "startup_recovery_duplicate_blocked",
-        messageAt: message.messageAt
-      });
-      continue;
-    }
-
-    try {
-      db.logEvent("trade_submission_started", {
-        token,
-        messageId: message.id,
-        chatId: message.chatId,
-        trader: message.sender,
-        matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-        exitStrategy: intent.exitStrategy,
-        slippageBps: intent.slippageBps,
-        priorityFee: intent.priorityFee,
-        recovery: true,
-        latencyMs: Date.now() - intent.receivedAt
-      });
-      void notifier.send("Trade Submission Started", {
-        trader: message.sender.username ?? message.sender.telegramId ?? message.sender.displayName,
-        token: token.contract,
-        amount: intent.amount,
-        priority_fee: intent.priorityFee,
-        recovery: true,
-        latency_ms: Date.now() - intent.receivedAt
-      });
-      const result = await gmgn.buy(intent);
-      const entryPrice = result.fillPriceUsd ?? (await gmgn.tokenSnapshot(token.chain, token.contract))?.priceUsd ?? (config.gmgn.dry_run ? 1 : undefined);
-      db.recordTrade(intent, "bought", result.txHash);
-      db.markTokenReservation(token, "bought", result.txHash);
-
-      if (!entryPrice) {
-        db.logEvent("position_open_failed", { token, messageId: message.id, chatId: message.chatId, reason: "missing_entry_price", txHash: result.txHash, recovery: true });
-        await notifier.send("Position Open Failed", { token: token.contract, reason: "missing entry price", tx: result.txHash });
-        continue;
-      }
-
-      const tokenQuantity = tokenQuantityFromBuyResult(result.outputToken, result.outputAmount, result.outputTokenDecimals, token.contract);
-      const positionId = db.openPosition(intent, entryPrice, result.txHash, tokenQuantity);
-      db.logEvent("trade_executed", {
-        token,
-        messageId: message.id,
-        chatId: message.chatId,
-        trader: message.sender,
-        matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-        positionId,
-        txHash: result.txHash,
-        orderId: result.orderId,
-        status: result.status,
-        confirmed: result.confirmed,
-        recovery: true,
-        latencyMs: Date.now() - intent.receivedAt
-      });
-      await notifier.send("Trade Confirmed", {
-        trader: message.sender.username ?? message.sender.telegramId ?? message.sender.displayName,
-        token: token.contract,
-        position: positionId,
-        tx: result.txHash,
-        order: result.orderId,
-        entry_price: entryPrice,
-        recovery: true
-      });
-    } catch (error) {
-      const messageText = error instanceof Error ? error.message : String(error);
-      db.recordTrade(intent, "failed", undefined, messageText);
-      db.markTokenReservation(token, "failed", undefined, messageText);
-      db.logEvent("trade_failed", {
-        token,
-        messageId: message.id,
-        chatId: message.chatId,
-        trader: message.sender,
-        matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-        error: messageText,
-        recovery: true
-      });
-      await notifier.send("Trade Failed", { token: token.contract, error: messageText, recovery: true });
-      logger.error({ error: messageText, token }, "startup recovery trade failed");
-    }
-  }
 }

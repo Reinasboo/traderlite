@@ -257,7 +257,6 @@ export class TraderDatabase {
         'contract_message_skipped',
         'approved_token_message_detected',
         'history_contract_observed',
-        'startup_recovery_contract_detected',
         'trade_submission_started',
         'trade_executed',
         'trade_failed',

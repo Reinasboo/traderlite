@@ -244,9 +244,10 @@ const dashboardHtml = String.raw`<!doctype html>
         try { payload = JSON.parse(e.payload_json || '{}'); } catch {}
         const sender = payload.sender || {};
         const name = sender.username || sender.telegramId || sender.displayName || 'unknown';
+        const displayedAt = payload.messageAt || e.created_at;
         const preview = payload.textPreview ? '<pre>' + esc(payload.textPreview) + '</pre>' : '<pre>' + esc(e.payload_json) + '</pre>';
         const meta = payload.sender ? '<div class="muted">sender: ' + esc(name) + ' / group: ' + esc(payload.chatId || '-') + ' / tokens: ' + esc(payload.tokenCount || 0) + ' / message ' + esc(payload.messageId || '-') + '</div>' : '';
-        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(e.type) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span>' + preview + meta + '</div>';
+        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(e.type) + '</strong><span class="muted" style="float:right">' + esc(time(displayedAt)) + '</span>' + preview + meta + '</div>';
       }).join('');
     }
     load();
