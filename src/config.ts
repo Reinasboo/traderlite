@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import "dotenv/config";
 import YAML from "yaml";
 import { z } from "zod";
-import type { ExitStrategy } from "./domain.js";
+import type { Chain, ExitStrategy } from "./domain.js";
 
 const ExitStrategySchema = z.object({
   stop_loss_pct: z.number().max(0).default(-60),
   first_take_profit_multiple: z.number().positive().default(5),
-  second_take_profit_multiple: z.number().positive().default(7),
+  second_take_profit_multiple: z.number().positive().nullable().optional().default(7),
   take_profit_sell_pct: z.number().positive().max(100).default(50),
+  trailing_stop_enabled: z.boolean().default(true),
   trailing_drawdown_pct: z.number().negative().default(-50),
   momentum_take_profit_enabled: z.boolean().default(true),
   momentum_min_multiple: z.number().positive().default(5),
@@ -52,6 +53,12 @@ const ConfigSchema = z.object({
     path: z.string().min(1).default("gmgn"),
     dry_run: z.boolean().default(true),
     wallet_address: z.string().optional(),
+    wallet_addresses: z.object({
+      solana: z.string().optional(),
+      ethereum: z.string().optional(),
+      base: z.string().optional(),
+      bsc: z.string().optional()
+    }).default({}),
     api_key_env: z.string().default("GMGN_API_KEY"),
     private_key_env: z.string().default("GMGN_PRIVATE_KEY"),
     execution_mode: z.enum(["cli", "api"]).default("cli"),
@@ -72,6 +79,7 @@ const ConfigSchema = z.object({
       first_take_profit_multiple: 5,
       second_take_profit_multiple: 7,
       take_profit_sell_pct: 50,
+      trailing_stop_enabled: true,
       trailing_drawdown_pct: -50,
       momentum_take_profit_enabled: true,
       momentum_min_multiple: 5,
@@ -98,6 +106,7 @@ const ConfigSchema = z.object({
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
 export type AccountProfile = Omit<z.infer<typeof ProfileSchema>, "exit_strategy"> & { exit_strategy: ExitStrategy };
+export type ChainWallets = Partial<Record<Chain, string>>;
 
 export function loadConfig(path = process.env.CONFIG_PATH ?? "config.example.yaml"): AppConfig {
   const raw = process.env.CONFIG_YAML?.trim() ? process.env.CONFIG_YAML : readFileSync(path, "utf8");
@@ -123,6 +132,7 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   const dashboard = objectAt(config, "dashboard");
   const database = objectAt(config, "database");
   const gmgn = objectAt(config, "gmgn");
+  const walletAddresses = objectAt(gmgn, "wallet_addresses");
   const notifications = objectAt(config, "notifications");
   const telegramNotifications = objectAt(notifications, "telegram");
 
@@ -136,6 +146,10 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   setString(gmgn, "path", process.env.GMGN_CLI_PATH);
   setBoolean(gmgn, "dry_run", process.env.GMGN_DRY_RUN);
   setString(gmgn, "wallet_address", process.env.GMGN_WALLET_ADDRESS);
+  setString(walletAddresses, "solana", process.env.GMGN_SOLANA_WALLET_ADDRESS);
+  setString(walletAddresses, "ethereum", process.env.GMGN_ETHEREUM_WALLET_ADDRESS);
+  setString(walletAddresses, "base", process.env.GMGN_BASE_WALLET_ADDRESS);
+  setString(walletAddresses, "bsc", process.env.GMGN_BSC_WALLET_ADDRESS);
   setString(gmgn, "execution_mode", process.env.GMGN_EXECUTION_MODE);
   setString(gmgn, "api_host", process.env.GMGN_API_HOST);
   setNumber(gmgn, "order_poll_attempts", process.env.GMGN_ORDER_POLL_ATTEMPTS);

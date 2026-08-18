@@ -200,6 +200,7 @@ export class TraderDatabase {
     trades: DbTrade[];
     exits: DbExit[];
     events: Array<{ type: string; payload_json: string; created_at: number }>;
+    messages: Array<{ type: string; payload_json: string; created_at: number }>;
   } {
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);
@@ -212,8 +213,9 @@ export class TraderDatabase {
     const closed = (this.db.prepare("select * from positions where status = 'closed' order by closed_at desc limit 100").all() as DbPosition[]).map(positionFromRow);
     const trades = this.db.prepare("select * from trades order by created_at desc limit 100").all() as DbTrade[];
     const exits = this.db.prepare("select * from exits order by created_at desc limit 100").all() as DbExit[];
-    const events = this.db.prepare("select type, payload_json, created_at from events order by created_at desc limit 50").all() as Array<{ type: string; payload_json: string; created_at: number }>;
-    return { todayTrades: todayTrades.count, openPositions: openPositions.count, closedPositions: closedPositions.count, realizedPnlPct: realizedPnl.value, realizedPnlUsd: realizedPnlUsd.value, open, closed, trades, exits, events };
+    const events = this.db.prepare("select type, payload_json, created_at from events order by created_at desc limit 100").all() as Array<{ type: string; payload_json: string; created_at: number }>;
+    const messages = this.db.prepare("select type, payload_json, created_at from events where type = 'message_observed' order by created_at desc limit 100").all() as Array<{ type: string; payload_json: string; created_at: number }>;
+    return { todayTrades: todayTrades.count, openPositions: openPositions.count, closedPositions: closedPositions.count, realizedPnlPct: realizedPnl.value, realizedPnlUsd: realizedPnlUsd.value, open, closed, trades, exits, events, messages };
   }
 
   private migrate(): void {

@@ -18,6 +18,7 @@ const gmgn = new GmgnExecutor({
   path: config.gmgn.path,
   dryRun: config.gmgn.dry_run,
   walletAddress: config.gmgn.wallet_address,
+  walletAddresses: config.gmgn.wallet_addresses,
   apiKeyEnv: config.gmgn.api_key_env,
   privateKeyEnv: config.gmgn.private_key_env,
   executionMode: config.gmgn.execution_mode,
@@ -44,17 +45,20 @@ const client = await startTelegramListener(config, async (message) => {
     textLength: message.text.length,
     tokenCount: tokens.length
   });
+  logger.info({
+    messageId: message.id,
+    chatId: message.chatId,
+    sender: message.sender,
+    textPreview: message.text.slice(0, 240),
+    textLength: message.text.length,
+    tokenCount: tokens.length
+  }, "telegram group message observed");
   const approvedAccount = findApprovedAccount(config, message.sender, message.chatId);
 
   if (!approvedAccount) {
     db.logEvent("skipped", { messageId: message.id, chatId: message.chatId, sender: message.sender, reason: "sender_not_approved", tokenCount: tokens.length });
     if (tokens.length > 0) {
-      logger.warn({
-        messageId: message.id,
-        chatId: message.chatId,
-        sender: message.sender,
-        tokens
-      }, "token message skipped because sender is not approved");
+      logger.warn({ messageId: message.id, chatId: message.chatId, sender: message.sender, tokens }, "token message skipped because sender is not approved");
     }
     return;
   }

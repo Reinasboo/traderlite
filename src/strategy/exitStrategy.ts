@@ -30,7 +30,7 @@ export function evaluateExit(position: Position, market: MarketSnapshot, config:
     };
   }
 
-  if (!position.tp7Taken && multiple >= strategy.second_take_profit_multiple) {
+  if (strategy.second_take_profit_multiple && !position.tp7Taken && multiple >= strategy.second_take_profit_multiple) {
     return {
       reason: "take_profit_7x",
       sellPct: strategy.take_profit_sell_pct,
@@ -38,7 +38,7 @@ export function evaluateExit(position: Position, market: MarketSnapshot, config:
     };
   }
 
-  if (position.trailingActive && drawdownFromPeakPct <= strategy.trailing_drawdown_pct) {
+  if (strategy.trailing_stop_enabled && position.trailingActive && drawdownFromPeakPct <= strategy.trailing_drawdown_pct) {
     return {
       reason: "trailing_stop",
       sellPct: 100,

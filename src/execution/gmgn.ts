@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
-import type { ExitStrategy, MarketSnapshot, Position, TradeIntent } from "../domain.js";
+import type { Chain, ExitStrategy, MarketSnapshot, Position, TradeIntent } from "../domain.js";
+import type { ChainWallets } from "../config.js";
 
 export interface GmgnExecutorOptions {
   path: string;
   dryRun: boolean;
   walletAddress?: string;
+  walletAddresses?: ChainWallets;
   apiKeyEnv: string;
   privateKeyEnv: string;
   executionMode: "cli" | "api";
@@ -39,10 +41,11 @@ export class GmgnExecutor {
 
   async buy(intent: TradeIntent): Promise<ExecutionResult> {
     const input = currencyForChain(intent.token.chain);
+    const wallet = walletForChain(this.options, intent.token.chain);
     const args = [
       "swap",
       "--chain", toGmgnChain(intent.token.chain),
-      "--from", walletForRun(this.options),
+      "--from", wallet,
       "--input-token", input.address,
       "--output-token", intent.token.contract,
       "--amount", toSmallestUnit(intent.amount, input.decimals),
@@ -56,15 +59,16 @@ export class GmgnExecutor {
     appendConditionOrderFeeArgs(args, intent.token.chain, intent.priorityFee, this.options);
     appendAutomationConfirmation(args, this.options);
 
-    return this.executeSwap(args, swapParamsForBuy(intent, walletForRun(this.options), input.address, toSmallestUnit(intent.amount, input.decimals), this.options));
+    return this.executeSwap(args, swapParamsForBuy(intent, wallet, input.address, toSmallestUnit(intent.amount, input.decimals), this.options));
   }
 
   async sell(position: Position, sellPct: number, reason: string): Promise<ExecutionResult> {
     const output = currencyForChain(position.chain);
+    const wallet = walletForChain(this.options, position.chain);
     const args = [
       "swap",
       "--chain", toGmgnChain(position.chain),
-      "--from", walletForRun(this.options),
+      "--from", wallet,
       "--input-token", position.contract,
       "--output-token", output.address,
       "--percent", String(sellPct),
@@ -76,7 +80,7 @@ export class GmgnExecutor {
     appendAutomationConfirmation(args, this.options);
 
     void reason;
-    return this.executeSwap(args, swapParamsForSell(position, walletForRun(this.options), output.address, sellPct, this.options));
+    return this.executeSwap(args, swapParamsForSell(position, wallet, output.address, sellPct, this.options));
   }
 
   async tokenSnapshot(chain: string, contract: string): Promise<MarketSnapshot | null> {
@@ -113,7 +117,7 @@ export class GmgnExecutor {
   }
 
   async tokenBalance(chain: string, contract: string): Promise<unknown> {
-    const wallet = walletForRun(this.options);
+    const wallet = walletForChain(this.options, chain);
     if (this.options.executionMode === "api" && !this.options.dryRun) {
       const client = await this.apiClient(false);
       return client.getWalletTokenBalance(toGmgnChain(chain), wallet, contract);
@@ -306,6 +310,33 @@ function walletForRun(options: GmgnExecutorOptions): string {
   throw new Error("GMGN_WALLET_ADDRESS is required for live GMGN swaps.");
 }
 
+function walletForChain(options: GmgnExecutorOptions, chain: string): string {
+  const normalized = normalizeChain(chain);
+  const wallet =
+    options.walletAddresses?.[normalized] ||
+    process.env[walletEnvName(normalized)] ||
+    options.walletAddress ||
+    process.env.GMGN_WALLET_ADDRESS;
+
+  if (wallet) return wallet;
+  if (options.dryRun) return `dry-run-${normalized}-wallet`;
+  throw new Error(`${walletEnvName(normalized)} or GMGN_WALLET_ADDRESS is required for live ${normalized} GMGN swaps.`);
+}
+
+function normalizeChain(chain: string): Chain {
+  if (chain === "sol") return "solana";
+  if (chain === "eth") return "ethereum";
+  if (chain === "solana" || chain === "ethereum" || chain === "base" || chain === "bsc") return chain;
+  throw new Error(`Unsupported chain: ${chain}`);
+}
+
+function walletEnvName(chain: Chain): string {
+  if (chain === "solana") return "GMGN_SOLANA_WALLET_ADDRESS";
+  if (chain === "ethereum") return "GMGN_ETHEREUM_WALLET_ADDRESS";
+  if (chain === "base") return "GMGN_BASE_WALLET_ADDRESS";
+  return "GMGN_BSC_WALLET_ADDRESS";
+}
+
 function appendAutomationConfirmation(args: string[], options: GmgnExecutorOptions): void {
   if (!options.dryRun) {
     validateLiveCredentials(options);
@@ -415,21 +446,36 @@ function appendExitConditionOrders(args: string[], options: GmgnExecutorOptions,
   args.push("--condition-orders", JSON.stringify(conditionOrders), "--sell-ratio-type", "hold_amount");
 }
 
-function buildExitConditionOrders(options: GmgnExecutorOptions, strategy: ExitStrategy): Array<Record<string, string>> | null {
+function buildExitConditionOrders(options: GmgnExecutorOptions, strategy: ExitStrategy): ConditionOrder[] | null {
   if (!options.attachExitOrders) return null;
 
   const firstProfitScale = profitScaleFromMultiple(strategy.first_take_profit_multiple);
-  const secondProfitScale = profitScaleFromMultiple(strategy.second_take_profit_multiple);
   const sellRatio = percentString(strategy.take_profit_sell_pct);
   const stopLossScale = percentString(Math.abs(strategy.stop_loss_pct));
   const trailingDrawdown = percentString(Math.abs(strategy.trailing_drawdown_pct));
 
-  return [
+  const orders: ConditionOrder[] = [
     { order_type: "profit_stop", side: "sell", price_scale: firstProfitScale, sell_ratio: sellRatio },
-    { order_type: "profit_stop", side: "sell", price_scale: secondProfitScale, sell_ratio: sellRatio },
-    { order_type: "loss_stop", side: "sell", price_scale: stopLossScale, sell_ratio: "100" },
-    { order_type: "profit_stop_trace", side: "sell", price_scale: firstProfitScale, drawdown_rate: trailingDrawdown, sell_ratio: "100" }
+    { order_type: "loss_stop", side: "sell", price_scale: stopLossScale, sell_ratio: "100" }
   ];
+
+  if (strategy.second_take_profit_multiple) {
+    orders.push({ order_type: "profit_stop", side: "sell", price_scale: profitScaleFromMultiple(strategy.second_take_profit_multiple), sell_ratio: sellRatio });
+  }
+
+  if (strategy.trailing_stop_enabled) {
+    orders.push({ order_type: "profit_stop_trace", side: "sell", price_scale: firstProfitScale, drawdown_rate: trailingDrawdown, sell_ratio: "100" });
+  }
+
+  return orders;
+}
+
+interface ConditionOrder {
+  order_type: string;
+  side: "sell";
+  price_scale: string;
+  sell_ratio: string;
+  drawdown_rate?: string;
 }
 
 function profitScaleFromMultiple(multiple: number): string {

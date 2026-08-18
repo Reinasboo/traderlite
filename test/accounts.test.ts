@@ -43,11 +43,11 @@ describe("findApprovedAccount", () => {
     expect(profileForAccount(fullConfig, fullConfig.approved_accounts[0]).priority_fee).toBe("0.001 SOL");
   });
 
-  it("allows account profiles to override exit strategy without changing global defaults", () => {
+  it("keeps caller-specific exit strategy overrides", () => {
     const fullConfig = {
       trade: {
         default_amount: "0.05 SOL",
-        default_slippage_bps: 500,
+        default_slippage_bps: 1000,
         default_priority_fee: "0.001 SOL",
         default_delay_ms: 0,
         exit_strategy: {
@@ -55,6 +55,7 @@ describe("findApprovedAccount", () => {
           first_take_profit_multiple: 5,
           second_take_profit_multiple: 7,
           take_profit_sell_pct: 50,
+          trailing_stop_enabled: true,
           trailing_drawdown_pct: -50,
           momentum_take_profit_enabled: true,
           momentum_min_multiple: 5,
@@ -62,22 +63,32 @@ describe("findApprovedAccount", () => {
         }
       },
       approved_accounts: [{
-        username: "charlieponzu",
+        username: "Charlesponzu",
+        telegram_id: "578257989",
+        groups: [-1001928073501],
         enabled: true,
         profile: {
           exit_strategy: {
-            stop_loss_pct: -30,
-            first_take_profit_multiple: 20
+            stop_loss_pct: -50,
+            first_take_profit_multiple: 20,
+            second_take_profit_multiple: null,
+            take_profit_sell_pct: 70,
+            trailing_stop_enabled: false,
+            momentum_take_profit_enabled: false
           }
         }
       }]
     } as AppConfig;
 
-    expect(profileForAccount(fullConfig, fullConfig.approved_accounts[0]).exit_strategy).toMatchObject({
-      stop_loss_pct: -30,
+    const account = findApprovedAccount(fullConfig, { username: "Charlesponzu", telegramId: "578257989" }, "-1001928073501");
+    expect(account?.telegram_id).toBe("578257989");
+    expect(profileForAccount(fullConfig, account!).exit_strategy).toMatchObject({
+      stop_loss_pct: -50,
       first_take_profit_multiple: 20,
-      second_take_profit_multiple: 7,
-      take_profit_sell_pct: 50
+      second_take_profit_multiple: null,
+      take_profit_sell_pct: 70,
+      trailing_stop_enabled: false,
+      momentum_take_profit_enabled: false
     });
   });
 });

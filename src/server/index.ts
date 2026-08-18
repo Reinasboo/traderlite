@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { loadConfig } from "../config.js";
+import { loadConfig, profileForAccount } from "../config.js";
 import { requireDashboardAuth } from "./auth.js";
 import { TraderDatabase } from "../store/database.js";
 
@@ -39,7 +39,13 @@ function monitorPayload() {
       telegramGroups: config.telegram.groups.filter((group) => group.enabled).length,
       approvedAccounts: config.approved_accounts.filter((account) => account.enabled).length,
       gmgn: config.gmgn.dry_run ? "dry-run" : "live",
-      wallet: maskAddress(config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS)
+      wallet: maskAddress(config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS),
+      chainWallets: {
+        solana: maskAddress(config.gmgn.wallet_addresses.solana || config.gmgn.wallet_address || process.env.GMGN_SOLANA_WALLET_ADDRESS || process.env.GMGN_WALLET_ADDRESS),
+        ethereum: maskAddress(config.gmgn.wallet_addresses.ethereum || process.env.GMGN_ETHEREUM_WALLET_ADDRESS || config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS),
+        base: maskAddress(config.gmgn.wallet_addresses.base || process.env.GMGN_BASE_WALLET_ADDRESS || config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS),
+        bsc: maskAddress(config.gmgn.wallet_addresses.bsc || process.env.GMGN_BSC_WALLET_ADDRESS || config.gmgn.wallet_address || process.env.GMGN_WALLET_ADDRESS)
+      }
     },
     groups: config.telegram.groups.map((group) => ({
       id: group.id,
@@ -52,10 +58,11 @@ function monitorPayload() {
       telegramId: account.telegram_id,
       displayName: account.display_name,
       enabled: account.enabled,
-      amount: account.profile.amount ?? config.trade.default_amount,
-      slippageBps: account.profile.slippage_bps ?? config.trade.default_slippage_bps,
-      delayMs: account.profile.delay_ms ?? config.trade.default_delay_ms,
-      priorityFee: account.profile.priority_fee ?? config.trade.default_priority_fee
+      amount: profileForAccount(config, account).amount,
+      slippageBps: profileForAccount(config, account).slippage_bps,
+      delayMs: profileForAccount(config, account).delay_ms,
+      priorityFee: profileForAccount(config, account).priority_fee,
+      strategy: profileForAccount(config, account).exit_strategy
     })),
     strategy: config.trade.exit_strategy,
     ...db.monitoringSnapshot()
@@ -81,30 +88,30 @@ const dashboardHtml = String.raw`<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Telegram Alpha Copy Trader</title>
   <style>
-    :root { color-scheme: dark; --bg:#07090d; --panel:#0f141c; --panel2:#151b25; --line:#263143; --text:#dce5f1; --muted:#8492a6; --green:#19d38b; --red:#ff5b6b; --amber:#f4b84a; --cyan:#67d8ff; }
+    :root { color-scheme: dark; --bg:#07090d; --panel:#10151d; --panel2:#151b25; --line:#293445; --text:#e7edf7; --muted:#9aa7ba; --green:#20d18b; --red:#ff6174; --amber:#f0bd55; --cyan:#6dd6ff; --blue:#8ba7ff; }
     * { box-sizing: border-box; }
-    body { margin:0; background:radial-gradient(circle at top left,rgba(103,216,255,.08),transparent 34%), linear-gradient(180deg,#080b11,#05070a 45%); color:var(--text); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
-    .shell { display:grid; grid-template-columns:232px 1fr; min-height:100vh; }
-    aside { border-right:1px solid var(--line); background:linear-gradient(180deg,#0b1017,#070a0f); padding:20px 14px; position:sticky; top:0; height:100vh; }
+    body { margin:0; background:linear-gradient(180deg,#0b0f16,#06080d 44%,#05070a); color:var(--text); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+    .shell { display:grid; grid-template-columns:260px 1fr; min-height:100vh; }
+    aside { border-right:1px solid var(--line); background:#080d13; padding:22px 16px; position:sticky; top:0; height:100vh; }
     .brand { padding:6px 10px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.12em; }
     .brand strong { display:block; margin-top:8px; color:var(--text); font-size:22px; letter-spacing:0; text-transform:none; line-height:1.05; }
-    .railmeta { margin:18px 10px; padding:12px; background:#0b121a; border:1px solid var(--line); font-size:12px; color:var(--muted); }
+    .railmeta { margin:18px 10px; padding:12px; background:#101720; border:1px solid var(--line); border-radius:8px; font-size:12px; color:var(--muted); line-height:1.5; }
     .nav { margin-top:18px; display:grid; gap:6px; font-size:13px; color:var(--muted); }
-    .nav span { padding:10px 11px; border-left:2px solid transparent; }
-    .nav span:first-child { color:var(--cyan); border-color:var(--cyan); background:#0d1720; }
+    .nav span { padding:10px 11px; border-left:2px solid transparent; border-radius:0 6px 6px 0; }
+    .nav span:first-child { color:var(--cyan); border-color:var(--cyan); background:#0e1822; }
     header { border-bottom:1px solid var(--line); padding:18px 24px; display:flex; justify-content:space-between; gap:16px; align-items:center; background:rgba(12,16,23,.86); backdrop-filter:blur(10px); position:sticky; top:0; z-index:2; }
     h1 { margin:0; font-size:22px; letter-spacing:0; }
     .muted { color:var(--muted); }
-    .status { display:flex; gap:10px; align-items:center; font-size:13px; padding:8px 10px; border:1px solid var(--line); background:#0a1018; }
+    .status { display:flex; gap:10px; align-items:center; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#0a1018; }
     .dot { width:8px; height:8px; border-radius:50%; background:var(--green); box-shadow:0 0 18px rgba(25,211,139,.7); }
-    .metrics { display:grid; grid-template-columns:repeat(8, minmax(130px,1fr)); gap:1px; background:var(--line); padding:1px; overflow:auto; }
+    .metrics { display:grid; grid-template-columns:repeat(8, minmax(140px,1fr)); gap:1px; background:var(--line); padding:1px; overflow:auto; }
     .metric, .panel { background:var(--panel); }
     .metric { padding:17px 16px; min-width:142px; }
     .label { color:var(--muted); font-size:11px; text-transform:uppercase; }
     .value { font-size:25px; font-weight:720; margin-top:8px; letter-spacing:0; }
     .workspace { padding:22px; display:grid; gap:22px; }
     .grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(360px,.65fr); gap:22px; }
-    .panel { border:1px solid var(--line); min-width:0; box-shadow:0 18px 70px rgba(0,0,0,.22); background:linear-gradient(180deg,var(--panel),#0b1017); }
+    .panel { border:1px solid var(--line); border-radius:8px; min-width:0; overflow:hidden; background:linear-gradient(180deg,var(--panel),#0b1017); }
     .panel h2 { margin:0; padding:13px 16px; border-bottom:1px solid var(--line); font-size:13px; text-transform:uppercase; color:#edf4ff; display:flex; justify-content:space-between; }
     .panel h2::after { content:"LIVE"; color:var(--muted); font-size:10px; font-weight:500; border:1px solid var(--line); padding:2px 6px; }
     table { width:100%; border-collapse:collapse; font-size:13px; min-width:720px; }
@@ -113,9 +120,14 @@ const dashboardHtml = String.raw`<!doctype html>
     tbody tr:hover { background:rgba(103,216,255,.035); }
     .scroll { overflow:auto; max-height:410px; }
     .green { color:var(--green); } .red { color:var(--red); } .amber { color:var(--amber); }
-    .pill { display:inline-flex; align-items:center; padding:4px 8px; border:1px solid var(--line); background:#0a1018; font-size:12px; color:var(--muted); }
+    .pill { display:inline-flex; align-items:center; padding:4px 8px; border:1px solid var(--line); border-radius:999px; background:#0a1018; font-size:12px; color:var(--muted); }
     .pill.on { color:var(--green); border-color:rgba(25,211,139,.35); background:rgba(25,211,139,.08); }
-    .empty { padding:42px 16px; color:var(--muted); text-align:center; border-top:1px solid var(--line); }
+    .empty, .error { padding:42px 16px; color:var(--muted); text-align:center; border-top:1px solid var(--line); }
+    .error { color:var(--red); }
+    .skeleton { padding:16px; display:grid; gap:10px; border-top:1px solid var(--line); }
+    .bar { height:14px; border-radius:999px; background:linear-gradient(90deg,#111a24,#1b2735,#111a24); background-size:200% 100%; animation:pulse 1.2s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { .bar { animation:none; } }
+    @keyframes pulse { from { background-position:200% 0; } to { background-position:-200% 0; } }
     pre { margin:0; white-space:pre-wrap; word-break:break-word; color:var(--muted); font-size:12px; }
     @media (max-width: 1100px) { .shell { grid-template-columns:1fr; } aside { display:none; } .workspace { padding:16px; } .grid { grid-template-columns:1fr; } header { align-items:flex-start; flex-direction:column; } }
   </style>
@@ -148,8 +160,9 @@ const dashboardHtml = String.raw`<!doctype html>
         </section>
         <section class="grid">
           <div class="panel"><h2>Trades</h2><div class="scroll" id="trades"></div></div>
-          <div class="panel"><h2>Logs</h2><div class="scroll" id="logs"></div></div>
+          <div class="panel"><h2>Telegram Feed</h2><div class="scroll" id="messages"></div></div>
         </section>
+        <section class="panel"><h2>Logs</h2><div class="scroll" id="logs"></div></section>
       </div>
     </main>
   </div>
@@ -160,11 +173,14 @@ const dashboardHtml = String.raw`<!doctype html>
     const time = (value) => value ? new Date(value).toLocaleTimeString() : "-";
     const money = (value) => Number(value || 0) >= 1 ? "$" + Number(value).toFixed(4) : "$" + Number(value || 0).toPrecision(4);
     const pnl = (usd, pct) => (usd === null || usd === undefined || Number.isNaN(Number(usd)) ? "-" : money(usd)) + " / " + Number(pct || 0).toFixed(1) + "%";
+    const strategyText = (s) => !s ? '-' : 'TP ' + s.first_take_profit_multiple + 'x / ' + s.take_profit_sell_pct + '%, SL ' + s.stop_loss_pct + '%';
+    const planText = (p) => strategyText(p.exitStrategy) + (p.trailingActive ? ' / trail on' : '');
+    const skeleton = () => '<div class="skeleton"><div class="bar"></div><div class="bar" style="width:78%"></div><div class="bar" style="width:54%"></div></div>';
     function metric(label, value, meta, cls = "") { return '<div class="metric"><div class="label">' + esc(label) + '</div><div class="value ' + cls + '">' + esc(value) + '</div><div class="muted">' + esc(meta) + '</div></div>'; }
     function positions(rows, empty) {
       if (!rows.length) return '<div class="empty">' + esc(empty) + '</div>';
       return '<table><thead><tr><th>Token</th><th>Trader</th><th>Entry</th><th>Current</th><th>PnL</th><th>Remaining</th><th>Plan</th><th>Opened</th></tr></thead><tbody>' + rows.map(p =>
-        '<tr><td>' + esc(short(p.contract)) + '</td><td>' + esc(p.traderUsername || '-') + '</td><td>' + esc(money(p.entryPriceUsd)) + '</td><td>' + esc(money(p.currentPriceUsd)) + '</td><td class="' + (p.pnlPct >= 0 ? 'green' : 'red') + '">' + esc(pnl(p.status === 'closed' ? p.realizedPnlUsd : p.pnlUsd, p.status === 'closed' ? p.realizedPnlPct : p.pnlPct)) + '</td><td>' + esc(Number(p.remainingPct).toFixed(1)) + '%</td><td class="muted">' + esc((p.tp5Taken ? '5x done' : '5x pending') + ' / ' + (p.tp7Taken ? '7x done' : '7x pending') + ' / ' + (p.trailingActive ? 'trail on' : 'trail off')) + '</td><td>' + esc(time(p.openedAt)) + '</td></tr>'
+        '<tr><td>' + esc(short(p.contract)) + '</td><td>' + esc(p.traderUsername || '-') + '</td><td>' + esc(money(p.entryPriceUsd)) + '</td><td>' + esc(money(p.currentPriceUsd)) + '</td><td class="' + (p.pnlPct >= 0 ? 'green' : 'red') + '">' + esc(pnl(p.status === 'closed' ? p.realizedPnlUsd : p.pnlUsd, p.status === 'closed' ? p.realizedPnlPct : p.pnlPct)) + '</td><td>' + esc(Number(p.remainingPct).toFixed(1)) + '%</td><td class="muted">' + esc(planText(p)) + '</td><td>' + esc(time(p.openedAt)) + '</td></tr>'
       ).join('') + '</tbody></table>';
     }
     function compact(rows, columns) {
@@ -182,7 +198,12 @@ const dashboardHtml = String.raw`<!doctype html>
     }
     async function load() {
       try {
+        if (!$('metrics').innerHTML) {
+          $('metrics').innerHTML = Array.from({length:8}).map(() => '<div class="metric"><div class="bar"></div><div class="bar" style="margin-top:14px;width:62%"></div></div>').join('');
+          ['open','strategy','accounts','groups','closed','exits','trades','messages','logs'].forEach(id => $(id).innerHTML = skeleton());
+        }
         const res = await fetch('/api/monitor', { cache: 'no-store' });
+        if (!res.ok) throw new Error('monitor request failed');
         const data = await res.json();
         const openPnl = (data.open || []).reduce((sum, p) => sum + Number(p.pnlPct || 0), 0);
         const openPnlUsd = (data.open || []).reduce((sum, p) => sum + Number(p.pnlUsd || 0), 0);
@@ -199,21 +220,33 @@ const dashboardHtml = String.raw`<!doctype html>
         ].join('');
         $('open').innerHTML = positions(data.open || [], 'No open positions.');
         $('closed').innerHTML = positions(data.closed || [], 'No closed positions.');
+        const primaryStrategy = (data.approvedAccounts || [])[0]?.strategy || data.strategy;
         $('strategy').innerHTML = compact([
-          { k:'Initial Stop', v:data.strategy.stop_loss_pct + '%' },
-          { k:'TP 1', v:data.strategy.first_take_profit_multiple + 'x, sell ' + data.strategy.take_profit_sell_pct + '%' },
-          { k:'TP 2', v:data.strategy.second_take_profit_multiple + 'x, sell ' + data.strategy.take_profit_sell_pct + '%' },
-          { k:'Trailing', v:data.strategy.trailing_drawdown_pct + '% after TP 1' },
-          { k:'Momentum', v:data.strategy.momentum_take_profit_enabled ? 'Enabled, minimum ' + data.strategy.momentum_min_multiple + 'x' : 'Disabled' }
+          { k:'Active Caller Plan', v:strategyText(primaryStrategy) },
+          { k:'Second TP', v:primaryStrategy.second_take_profit_multiple ? primaryStrategy.second_take_profit_multiple + 'x' : 'Disabled' },
+          { k:'Trailing', v:primaryStrategy.trailing_stop_enabled ? primaryStrategy.trailing_drawdown_pct + '% after TP' : 'Disabled' },
+          { k:'Momentum', v:primaryStrategy.momentum_take_profit_enabled ? 'Enabled, minimum ' + primaryStrategy.momentum_min_multiple + 'x' : 'Disabled' }
         ], [['k','Rule'], ['v','Value']]);
         $('exits').innerHTML = compact(data.exits || [], [['created_at','Time'], ['position_id','Position'], ['reason','Reason'], ['sell_pct','Sell %'], ['tx_hash','Tx']]);
         $('trades').innerHTML = compact(data.trades || [], [['created_at','Time'], ['trader_username','Trader'], ['chain','Chain'], ['contract','Contract'], ['status','Status']]);
-        $('accounts').innerHTML = compact(data.approvedAccounts || [], [['enabled','On'], ['username','Username'], ['telegramId','Telegram ID'], ['displayName','Display'], ['amount','Buy'], ['slippageBps','Slip bps'], ['delayMs','Delay'], ['priorityFee','Priority']]);
+        $('accounts').innerHTML = compact((data.approvedAccounts || []).map(a => ({ ...a, plan: strategyText(a.strategy) })), [['enabled','On'], ['username','Username'], ['telegramId','Telegram ID'], ['amount','Buy'], ['slippageBps','Slip bps'], ['priorityFee','Priority'], ['plan','Plan']]);
         $('groups').innerHTML = compact(data.groups || [], [['enabled','On'], ['title','Title'], ['id','Identifier'], ['resolvable','Resolvable']]);
+        $('messages').innerHTML = renderMessages(data.messages || []);
         $('logs').innerHTML = (data.events || []).map(e => '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(e.type) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span><pre>' + esc(e.payload_json) + '</pre></div>').join('');
       } catch (err) {
         $('status').textContent = 'Monitor Degraded';
+        ['open','strategy','accounts','groups','closed','exits','trades','messages','logs'].forEach(id => $(id).innerHTML = '<div class="error">Could not load monitor data. Retrying automatically.</div>');
       }
+    }
+    function renderMessages(rows) {
+      if (!rows.length) return '<div class="empty">No Telegram messages observed since this worker/database started.</div>';
+      return rows.map(e => {
+        let payload = {};
+        try { payload = JSON.parse(e.payload_json || '{}'); } catch {}
+        const sender = payload.sender || {};
+        const name = sender.username || sender.telegramId || sender.displayName || 'unknown';
+        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(name) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span><pre>' + esc(payload.textPreview || '') + '</pre><div class="muted">tokens: ' + esc(payload.tokenCount || 0) + ' / message ' + esc(payload.messageId || '-') + '</div></div>';
+      }).join('');
     }
     load();
     setInterval(load, 3000);

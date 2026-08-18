@@ -10,6 +10,7 @@ const config = {
       first_take_profit_multiple: 5,
       second_take_profit_multiple: 7,
       take_profit_sell_pct: 50,
+      trailing_stop_enabled: true,
       trailing_drawdown_pct: -50,
       momentum_take_profit_enabled: true,
       momentum_min_multiple: 5,
@@ -73,17 +74,22 @@ describe("evaluateExit", () => {
     expect(evaluateExit(position({ tp5Taken: true, trailingActive: true }), market(4.5, -50), config)).toBeNull();
   });
 
-  it("uses a position-scoped exit strategy when present", () => {
+  it("uses position-scoped single take profit and stop loss rules", () => {
     const scoped = position({
       exitStrategy: {
         ...config.trade.exit_strategy,
-        stop_loss_pct: -30,
-        first_take_profit_multiple: 20
+        stop_loss_pct: -50,
+        first_take_profit_multiple: 20,
+        second_take_profit_multiple: null,
+        take_profit_sell_pct: 70,
+        trailing_stop_enabled: false,
+        momentum_take_profit_enabled: false
       }
     });
 
-    expect(evaluateExit(scoped, market(0.7), config)?.reason).toBe("stop_loss");
-    expect(evaluateExit(scoped, market(5), config)).toBeNull();
-    expect(evaluateExit(scoped, market(20), config)).toMatchObject({ reason: "take_profit_5x", sellPct: 50 });
+    expect(evaluateExit(scoped, market(0.5), config)?.reason).toBe("stop_loss");
+    expect(evaluateExit(scoped, market(10), config)).toBeNull();
+    expect(evaluateExit(scoped, market(20), config)).toMatchObject({ reason: "take_profit_5x", sellPct: 70 });
+    expect(evaluateExit(position({ ...scoped, tp5Taken: true, trailingActive: true, remainingPct: 30, peakPriceUsd: 40 }), market(20), config)).toBeNull();
   });
 });

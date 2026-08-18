@@ -65,6 +65,10 @@ TELEGRAM_SESSION=
 GMGN_CLI_PATH=gmgn-cli
 GMGN_DRY_RUN=true
 GMGN_WALLET_ADDRESS=
+GMGN_SOLANA_WALLET_ADDRESS=
+GMGN_ETHEREUM_WALLET_ADDRESS=
+GMGN_BASE_WALLET_ADDRESS=
+GMGN_BSC_WALLET_ADDRESS=
 GMGN_API_KEY=
 GMGN_PRIVATE_KEY=
 GMGN_ALLOW_AUTOMATED_TRADES=
@@ -208,6 +212,10 @@ Live unattended execution requires all of these:
 ```env
 GMGN_DRY_RUN=false
 GMGN_WALLET_ADDRESS=your-wallet
+GMGN_SOLANA_WALLET_ADDRESS=your-solana-wallet
+GMGN_ETHEREUM_WALLET_ADDRESS=your-ethereum-wallet
+GMGN_BASE_WALLET_ADDRESS=your-base-wallet
+GMGN_BSC_WALLET_ADDRESS=your-bsc-wallet
 GMGN_API_KEY=your-gmgn-api-key
 GMGN_PRIVATE_KEY=your-gmgn-cli-generated-private-key
 GMGN_ALLOW_AUTOMATED_TRADES=1
@@ -219,7 +227,7 @@ Generate the GMGN API key and signing private key with:
 gmgn-cli config
 ```
 
-`GMGN_PRIVATE_KEY` is the GMGN CLI generated signing key. It is not your Phantom, Solflare, Backpack, or hardware wallet private key. The GMGN API key must be bound to the wallet address used in `GMGN_WALLET_ADDRESS`.
+`GMGN_PRIVATE_KEY` is the GMGN CLI generated signing key. It is not your Phantom, Solflare, Backpack, or hardware wallet private key. The GMGN API key must be bound to the wallet address used for the trade chain. `GMGN_WALLET_ADDRESS` is still accepted as a fallback, but use `GMGN_SOLANA_WALLET_ADDRESS`, `GMGN_ETHEREUM_WALLET_ADDRESS`, `GMGN_BASE_WALLET_ADDRESS`, and `GMGN_BSC_WALLET_ADDRESS` when trading multiple chains.
 
 The executor is wired for:
 
@@ -276,6 +284,10 @@ Set Railway environment variables from `.env`, especially:
 - `GMGN_CLI_PATH`
 - `GMGN_DRY_RUN`
 - `GMGN_WALLET_ADDRESS`
+- `GMGN_SOLANA_WALLET_ADDRESS`
+- `GMGN_ETHEREUM_WALLET_ADDRESS`
+- `GMGN_BASE_WALLET_ADDRESS`
+- `GMGN_BSC_WALLET_ADDRESS`
 - `GMGN_API_KEY`
 - `GMGN_PRIVATE_KEY`
 - `GMGN_ALLOW_AUTOMATED_TRADES`

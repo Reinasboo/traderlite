@@ -23,6 +23,11 @@ gmgn:
   path: "gmgn-cli"
   dry_run: true
   wallet_address: ""
+  wallet_addresses:
+    solana: ""
+    ethereum: ""
+    base: ""
+    bsc: ""
   api_key_env: "GMGN_API_KEY"
   private_key_env: "GMGN_PRIVATE_KEY"
   execution_mode: "cli"

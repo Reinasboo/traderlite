@@ -6,8 +6,9 @@ export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "tr
 export interface ExitStrategy {
   stop_loss_pct: number;
   first_take_profit_multiple: number;
-  second_take_profit_multiple: number;
+  second_take_profit_multiple?: number | null;
   take_profit_sell_pct: number;
+  trailing_stop_enabled: boolean;
   trailing_drawdown_pct: number;
   momentum_take_profit_enabled: boolean;
   momentum_min_multiple: number;
