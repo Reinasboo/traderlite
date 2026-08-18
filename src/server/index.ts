@@ -33,6 +33,7 @@ server.listen(port, () => {
 });
 
 function monitorPayload() {
+  const activeGroupIds = config.telegram.groups.filter((group) => group.enabled).map((group) => group.id);
   return {
     bot: {
       mode: config.gmgn.dry_run ? "dry-run" : "live",
@@ -65,7 +66,7 @@ function monitorPayload() {
       strategy: profileForAccount(config, account).exit_strategy
     })),
     strategy: config.trade.exit_strategy,
-    ...db.monitoringSnapshot()
+    ...db.monitoringSnapshot(activeGroupIds)
   };
 }
 
@@ -245,7 +246,8 @@ const dashboardHtml = String.raw`<!doctype html>
         try { payload = JSON.parse(e.payload_json || '{}'); } catch {}
         const sender = payload.sender || {};
         const name = sender.username || sender.telegramId || sender.displayName || 'unknown';
-        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(name) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span><pre>' + esc(payload.textPreview || '') + '</pre><div class="muted">tokens: ' + esc(payload.tokenCount || 0) + ' / message ' + esc(payload.messageId || '-') + '</div></div>';
+        const mode = payload.backfill ? 'recent history' : 'live';
+        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(name) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span><pre>' + esc(payload.textPreview || '') + '</pre><div class="muted">group: ' + esc(payload.chatId || '-') + ' / tokens: ' + esc(payload.tokenCount || 0) + ' / message ' + esc(payload.messageId || '-') + ' / ' + esc(mode) + '</div></div>';
       }).join('');
     }
     load();

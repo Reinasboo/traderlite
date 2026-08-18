@@ -22,6 +22,39 @@ export class TraderDatabase {
     );
   }
 
+  recordTelegramMessage(message: {
+    messageId: string;
+    chatId: string;
+    sender: unknown;
+    textPreview: string;
+    textLength: number;
+    tokenCount: number;
+    backfill?: boolean;
+  }): void {
+    this.db.prepare(`
+      insert into telegram_messages (
+        chat_id, message_id, sender_json, text_preview, text_length, token_count,
+        backfill, observed_at
+      ) values (?, ?, ?, ?, ?, ?, ?, ?)
+      on conflict(chat_id, message_id) do update set
+        sender_json = excluded.sender_json,
+        text_preview = excluded.text_preview,
+        text_length = excluded.text_length,
+        token_count = excluded.token_count,
+        backfill = case when telegram_messages.backfill = 0 then 0 else excluded.backfill end,
+        observed_at = max(telegram_messages.observed_at, excluded.observed_at)
+    `).run(
+      message.chatId,
+      message.messageId,
+      JSON.stringify(message.sender),
+      message.textPreview,
+      message.textLength,
+      message.tokenCount,
+      message.backfill ? 1 : 0,
+      Date.now()
+    );
+  }
+
   hasDuplicate(token: DetectedToken, windowSeconds: number): boolean {
     const since = Date.now() - windowSeconds * 1000;
     const row = this.db.prepare(
@@ -189,7 +222,7 @@ export class TraderDatabase {
     );
   }
 
-  monitoringSnapshot(): {
+  monitoringSnapshot(chatIds: Array<string | number> = []): {
     todayTrades: number;
     openPositions: number;
     closedPositions: number;
@@ -214,8 +247,36 @@ export class TraderDatabase {
     const trades = this.db.prepare("select * from trades order by created_at desc limit 100").all() as DbTrade[];
     const exits = this.db.prepare("select * from exits order by created_at desc limit 100").all() as DbExit[];
     const events = this.db.prepare("select type, payload_json, created_at from events order by created_at desc limit 100").all() as Array<{ type: string; payload_json: string; created_at: number }>;
-    const messages = this.db.prepare("select type, payload_json, created_at from events where type = 'message_observed' order by created_at desc limit 100").all() as Array<{ type: string; payload_json: string; created_at: number }>;
+    const messageRows = this.recentTelegramMessages(chatIds);
+    const messages = messageRows.map((row) => ({
+      type: "message_observed",
+      payload_json: JSON.stringify({
+        chatId: row.chat_id,
+        messageId: row.message_id,
+        sender: parseJsonObject(row.sender_json),
+        textPreview: row.text_preview,
+        textLength: row.text_length,
+        tokenCount: row.token_count,
+        backfill: Boolean(row.backfill)
+      }),
+      created_at: row.observed_at
+    }));
     return { todayTrades: todayTrades.count, openPositions: openPositions.count, closedPositions: closedPositions.count, realizedPnlPct: realizedPnl.value, realizedPnlUsd: realizedPnlUsd.value, open, closed, trades, exits, events, messages };
+  }
+
+  private recentTelegramMessages(chatIds: Array<string | number>): DbTelegramMessage[] {
+    const filters = normalizedChatFilters(chatIds);
+    if (filters.length === 0) {
+      return this.db.prepare("select * from telegram_messages order by observed_at desc limit 500").all() as DbTelegramMessage[];
+    }
+
+    const placeholders = filters.map(() => "?").join(", ");
+    return this.db.prepare(`
+      select * from telegram_messages
+      where chat_id in (${placeholders})
+      order by observed_at desc
+      limit 500
+    `).all(...filters) as DbTelegramMessage[];
   }
 
   private migrate(): void {
@@ -258,6 +319,19 @@ export class TraderDatabase {
         type text not null,
         payload_json text not null,
         created_at integer not null
+      );
+
+      create table if not exists telegram_messages (
+        id integer primary key autoincrement,
+        chat_id text not null,
+        message_id text not null,
+        sender_json text not null,
+        text_preview text not null,
+        text_length integer not null,
+        token_count integer not null,
+        backfill integer not null default 0,
+        observed_at integer not null,
+        unique(chat_id, message_id)
       );
 
       create table if not exists positions (
@@ -406,6 +480,17 @@ function positionFromRow(row: DbPosition): Position {
   };
 }
 
+interface DbTelegramMessage {
+  chat_id: string;
+  message_id: string;
+  sender_json: string;
+  text_preview: string;
+  text_length: number;
+  token_count: number;
+  backfill: number;
+  observed_at: number;
+}
+
 function parseExitStrategy(value: string | null): Position["exitStrategy"] {
   if (!value) return undefined;
   try {
@@ -422,4 +507,27 @@ function addColumnIfMissing(db: Database.Database, table: string, column: string
   }
 
   db.exec(`alter table ${table} add column ${column} ${definition}`);
+}
+
+function normalizedChatFilters(chatIds: Array<string | number>): string[] {
+  const filters = new Set<string>();
+  for (const chatId of chatIds) {
+    const value = String(chatId).trim();
+    if (!value) continue;
+    filters.add(value);
+    if (value.startsWith("-100")) {
+      filters.add(value.slice(4));
+    } else if (/^\d+$/.test(value)) {
+      filters.add(`-100${value}`);
+    }
+  }
+  return [...filters];
+}
+
+function parseJsonObject(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return {};
+  }
 }

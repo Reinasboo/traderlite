@@ -16,6 +16,8 @@ export type TelegramMessageHandler = (message: {
   receivedAt: number;
 }) => Promise<void>;
 
+export type TelegramObservedMessage = Parameters<TelegramMessageHandler>[0];
+
 export async function startTelegramListener(config: AppConfig, handler: TelegramMessageHandler): Promise<TelegramClient> {
   const client = new TelegramClient(
     new StringSession(config.telegram.session),
@@ -42,26 +44,53 @@ export async function startTelegramListener(config: AppConfig, handler: Telegram
   client.addEventHandler(async (event) => {
     try {
       const message = event.message;
-      const sender = await message.getSender();
-      const senderLike = sender as { username?: string; firstName?: string; lastName?: string; id?: { toString(): string } };
-
-      await handler({
-        id: String(message.id),
-        chatId: String(message.chatId ?? ""),
-        text: message.message ?? "",
-        sender: {
-          username: senderLike.username,
-          telegramId: senderLike.id?.toString(),
-          displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
-        },
-        receivedAt: Date.now()
-      });
+      await handler(await observedMessageFromTelegram(message));
     } catch (error) {
       console.error("Telegram message handler failed:", error);
     }
   }, new NewMessage(chatFilters.length > 0 ? { chats: chatFilters } : {}));
 
   return client;
+}
+
+export async function readRecentGroupMessages(client: TelegramClient, config: AppConfig, limitPerGroup = 200): Promise<TelegramObservedMessage[]> {
+  const chatFilters = await resolveChatFilters(client, config);
+  const messages: TelegramObservedMessage[] = [];
+
+  for (const chat of chatFilters) {
+    try {
+      const recent = await client.getMessages(chat, { limit: limitPerGroup });
+      for (const message of recent) {
+        messages.push(await observedMessageFromTelegram(message));
+      }
+    } catch (error) {
+      console.error("Telegram history read failed:", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  return messages.sort((a, b) => Number(a.id) - Number(b.id));
+}
+
+async function observedMessageFromTelegram(message: {
+  id?: unknown;
+  chatId?: unknown;
+  message?: string;
+  getSender(): Promise<unknown>;
+}): Promise<TelegramObservedMessage> {
+  const sender = await message.getSender();
+  const senderLike = sender as { username?: string; firstName?: string; lastName?: string; id?: { toString(): string } };
+
+  return {
+    id: String(message.id),
+    chatId: String(message.chatId ?? ""),
+    text: message.message ?? "",
+    sender: {
+      username: senderLike.username,
+      telegramId: senderLike.id?.toString(),
+      displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
+    },
+    receivedAt: Date.now()
+  };
 }
 
 function isResolvableChatFilter(id: string | number): boolean {

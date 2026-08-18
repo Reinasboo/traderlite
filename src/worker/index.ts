@@ -7,7 +7,7 @@ import { TraderDatabase } from "../store/database.js";
 import { findApprovedAccount } from "./accounts.js";
 import { resolveDelay, sleep } from "./delay.js";
 import { rejectionReason } from "./risk.js";
-import { startTelegramListener } from "./telegram.js";
+import { readRecentGroupMessages, startTelegramListener } from "./telegram.js";
 import { startPositionMonitor } from "./positionMonitor.js";
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
@@ -37,14 +37,16 @@ startPositionMonitor(config, db, gmgn, logger, notifier);
 const client = await startTelegramListener(config, async (message) => {
   const handlerStartedAt = Date.now();
   const tokens = detectTokens(message.text);
-  db.logEvent("message_observed", {
+  const observedPayload = {
     messageId: message.id,
     chatId: message.chatId,
     sender: message.sender,
     textPreview: message.text.slice(0, 160),
     textLength: message.text.length,
     tokenCount: tokens.length
-  });
+  };
+  db.recordTelegramMessage(observedPayload);
+  db.logEvent("message_observed", observedPayload);
   logger.info({
     messageId: message.id,
     chatId: message.chatId,
@@ -208,12 +210,25 @@ const client = await startTelegramListener(config, async (message) => {
 
 const me = await client.getMe();
 notifier.setClient(client);
+const recentMessages = await readRecentGroupMessages(client, config, Number(process.env.TELEGRAM_FEED_BACKFILL_LIMIT ?? 500));
+for (const message of recentMessages) {
+  const tokens = detectTokens(message.text);
+  db.recordTelegramMessage({
+    messageId: message.id,
+    chatId: message.chatId,
+    sender: message.sender,
+    textPreview: message.text.slice(0, 240),
+    textLength: message.text.length,
+    tokenCount: tokens.length,
+    backfill: true
+  });
+}
 db.logEvent("telegram_connected", {
   account: "username" in me ? me.username : undefined,
   groups: config.telegram.groups.filter((group) => group.enabled).map((group) => group.id),
   dryRun: config.gmgn.dry_run
 });
-logger.info("telegram listener connected");
+logger.info({ backfilledMessages: recentMessages.length }, "telegram listener connected");
 await notifier.send("Trader Lite Connected", {
   mode: config.gmgn.dry_run ? "dry-run" : "live",
   groups: config.telegram.groups.filter((group) => group.enabled).length,
