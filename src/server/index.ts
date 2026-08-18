@@ -161,9 +161,8 @@ const dashboardHtml = String.raw`<!doctype html>
         </section>
         <section class="grid">
           <div class="panel"><h2>Trades</h2><div class="scroll" id="trades"></div></div>
-          <div class="panel"><h2>Telegram Feed</h2><div class="scroll" id="messages"></div></div>
+          <div class="panel"><h2>Logs</h2><div class="scroll" id="logs"></div></div>
         </section>
-        <section class="panel"><h2>Logs</h2><div class="scroll" id="logs"></div></section>
       </div>
     </main>
   </div>
@@ -201,7 +200,7 @@ const dashboardHtml = String.raw`<!doctype html>
       try {
         if (!$('metrics').innerHTML) {
           $('metrics').innerHTML = Array.from({length:8}).map(() => '<div class="metric"><div class="bar"></div><div class="bar" style="margin-top:14px;width:62%"></div></div>').join('');
-          ['open','strategy','accounts','groups','closed','exits','trades','messages','logs'].forEach(id => $(id).innerHTML = skeleton());
+          ['open','strategy','accounts','groups','closed','exits','trades','logs'].forEach(id => $(id).innerHTML = skeleton());
         }
         const res = await fetch('/api/monitor', { cache: 'no-store' });
         if (!res.ok) throw new Error('monitor request failed');
@@ -232,22 +231,22 @@ const dashboardHtml = String.raw`<!doctype html>
         $('trades').innerHTML = compact(data.trades || [], [['created_at','Time'], ['trader_username','Trader'], ['chain','Chain'], ['contract','Contract'], ['status','Status']]);
         $('accounts').innerHTML = compact((data.approvedAccounts || []).map(a => ({ ...a, plan: strategyText(a.strategy) })), [['enabled','On'], ['username','Username'], ['telegramId','Telegram ID'], ['amount','Buy'], ['slippageBps','Slip bps'], ['priorityFee','Priority'], ['plan','Plan']]);
         $('groups').innerHTML = compact(data.groups || [], [['enabled','On'], ['title','Title'], ['id','Identifier'], ['resolvable','Resolvable']]);
-        $('messages').innerHTML = renderMessages(data.messages || []);
-        $('logs').innerHTML = (data.events || []).map(e => '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(e.type) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span><pre>' + esc(e.payload_json) + '</pre></div>').join('');
+        $('logs').innerHTML = renderLogs(data.events || []);
       } catch (err) {
         $('status').textContent = 'Monitor Degraded';
-        ['open','strategy','accounts','groups','closed','exits','trades','messages','logs'].forEach(id => $(id).innerHTML = '<div class="error">Could not load monitor data. Retrying automatically.</div>');
+        ['open','strategy','accounts','groups','closed','exits','trades','logs'].forEach(id => $(id).innerHTML = '<div class="error">Could not load monitor data. Retrying automatically.</div>');
       }
     }
-    function renderMessages(rows) {
-      if (!rows.length) return '<div class="empty">No Telegram messages observed since this worker/database started.</div>';
+    function renderLogs(rows) {
+      if (!rows.length) return '<div class="empty">No logs yet.</div>';
       return rows.map(e => {
         let payload = {};
         try { payload = JSON.parse(e.payload_json || '{}'); } catch {}
         const sender = payload.sender || {};
         const name = sender.username || sender.telegramId || sender.displayName || 'unknown';
-        const mode = payload.backfill ? 'recent history' : 'live';
-        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(name) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span><pre>' + esc(payload.textPreview || '') + '</pre><div class="muted">group: ' + esc(payload.chatId || '-') + ' / tokens: ' + esc(payload.tokenCount || 0) + ' / message ' + esc(payload.messageId || '-') + ' / ' + esc(mode) + '</div></div>';
+        const preview = payload.textPreview ? '<pre>' + esc(payload.textPreview) + '</pre>' : '<pre>' + esc(e.payload_json) + '</pre>';
+        const meta = payload.sender ? '<div class="muted">sender: ' + esc(name) + ' / group: ' + esc(payload.chatId || '-') + ' / tokens: ' + esc(payload.tokenCount || 0) + ' / message ' + esc(payload.messageId || '-') + '</div>' : '';
+        return '<div style="padding:12px 16px;border-top:1px solid var(--line)"><strong>' + esc(e.type) + '</strong><span class="muted" style="float:right">' + esc(time(e.created_at)) + '</span>' + preview + meta + '</div>';
       }).join('');
     }
     load();

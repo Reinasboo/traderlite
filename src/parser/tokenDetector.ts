@@ -2,7 +2,8 @@ import type { Chain, DetectedToken } from "../domain.js";
 
 const SOLANA_ADDRESS = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
 const EVM_ADDRESS = /\b0x[a-fA-F0-9]{40}\b/g;
-const URL_PATTERN = /https?:\/\/[^\s)]+/g;
+const URL_PATTERN = /(?:https?:\/\/)?(?:www\.)?(?:pump\.fun|gmgn\.ai|photon-sol\.tinyastro\.io|dexscreener\.com|birdeye\.so)[^\s)\]}>"']*/gi;
+const INVISIBLE_CHARS = /[\u200B-\u200D\uFEFF\u2060]/g;
 
 const LINK_SOURCES: Array<{ host: string; source: DetectedToken["source"] }> = [
   { host: "pump.fun", source: "pump.fun" },
@@ -14,23 +15,24 @@ const LINK_SOURCES: Array<{ host: string; source: DetectedToken["source"] }> = [
 
 export function detectTokens(message: string): DetectedToken[] {
   const tokens = new Map<string, DetectedToken>();
+  const normalizedMessage = normalizeMessage(message);
 
-  for (const url of message.match(URL_PATTERN) ?? []) {
+  for (const url of normalizedMessage.match(URL_PATTERN) ?? []) {
     const token = tokenFromUrl(url);
     if (token) {
       tokens.set(`${token.chain}:${token.contract}`, token);
     }
   }
 
-  for (const contract of message.match(SOLANA_ADDRESS) ?? []) {
+  for (const contract of normalizedMessage.match(SOLANA_ADDRESS) ?? []) {
     const key = `solana:${contract}`;
     if (!tokens.has(key)) {
       tokens.set(key, { chain: "solana", contract, source: "raw", original: contract });
     }
   }
 
-  for (const contract of message.match(EVM_ADDRESS) ?? []) {
-    const chain = inferEvmChain(message);
+  for (const contract of normalizedMessage.match(EVM_ADDRESS) ?? []) {
+    const chain = inferEvmChain(normalizedMessage);
     const key = `${chain}:${contract.toLowerCase()}`;
     if (tokens.has(key)) {
       continue;
@@ -50,7 +52,7 @@ export function detectTokens(message: string): DetectedToken[] {
 function tokenFromUrl(rawUrl: string): DetectedToken | null {
   let url: URL;
   try {
-    url = new URL(rawUrl);
+    url = new URL(rawUrl.match(/^https?:\/\//i) ? rawUrl : `https://${rawUrl}`);
   } catch {
     return null;
   }
@@ -72,6 +74,10 @@ function tokenFromUrl(rawUrl: string): DetectedToken | null {
   }
 
   return null;
+}
+
+function normalizeMessage(message: string): string {
+  return message.normalize("NFKC").replace(INVISIBLE_CHARS, "");
 }
 
 function inferEvmChain(text: string): Chain {

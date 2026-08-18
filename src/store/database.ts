@@ -249,7 +249,28 @@ export class TraderDatabase {
     const closed = (this.db.prepare("select * from positions where status = 'closed' order by closed_at desc limit 100").all() as DbPosition[]).map(positionFromRow);
     const trades = this.db.prepare("select * from trades order by created_at desc limit 100").all() as DbTrade[];
     const exits = this.db.prepare("select * from exits order by created_at desc limit 100").all() as DbExit[];
-    const events = this.db.prepare("select type, payload_json, created_at from events order by created_at desc limit 100").all() as Array<{ type: string; payload_json: string; created_at: number }>;
+    const eventRows = this.db.prepare(`
+      select type, payload_json, created_at
+      from events
+      where type in (
+        'contract_message_observed',
+        'contract_message_skipped',
+        'approved_token_message_detected',
+        'history_contract_observed',
+        'startup_recovery_contract_detected',
+        'trade_submission_started',
+        'trade_executed',
+        'trade_failed',
+        'position_open_failed',
+        'exit_execution_started',
+        'exit_executed',
+        'exit_failed',
+        'manual_close_detected'
+      )
+      order by created_at desc
+      limit 500
+    `).all() as Array<{ type: string; payload_json: string; created_at: number }>;
+    const events = filterEventsByChat(eventRows, chatIds).slice(0, 100);
     const messageRows = this.recentTelegramMessages(chatIds);
     const messages = messageRows.map((row) => ({
       type: "message_observed",
@@ -537,4 +558,28 @@ function parseJsonObject(value: string): unknown {
   } catch {
     return {};
   }
+}
+
+function filterEventsByChat(
+  events: Array<{ type: string; payload_json: string; created_at: number }>,
+  chatIds: Array<string | number>
+): Array<{ type: string; payload_json: string; created_at: number }> {
+  const filters = new Set(normalizedChatFilters(chatIds));
+  if (filters.size === 0) return events;
+
+  return events.filter((event) => {
+    const payload = parseJsonObject(event.payload_json) as { chatId?: unknown };
+    if (!payload || payload.chatId === undefined || payload.chatId === null || payload.chatId === "") {
+      return true;
+    }
+
+    return filters.has(normalizeChatId(String(payload.chatId)));
+  });
+}
+
+function normalizeChatId(chatId: string): string {
+  const trimmed = chatId.trim();
+  if (trimmed.startsWith("-100")) return trimmed;
+  if (/^\d+$/.test(trimmed)) return `-100${trimmed}`;
+  return trimmed.toLowerCase();
 }
