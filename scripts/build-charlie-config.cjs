@@ -18,8 +18,7 @@ const accounts = [
   { username: "immortalrypto", telegram_id: "280368022", tp: 5, sl: -40 },
   { username: "bnumarrr", telegram_id: "1988407637", tp: 5, sl: -40 },
   { username: "oghenesuvw", telegram_id: "919845113", tp: 10, sl: -50 },
-  { username: "Charlesponzu", telegram_id: "578257989", tp: 20, sl: -50 },
-  { username: "cryptog142", telegram_id: "1769384321", tp: 5, sl: -50 }
+  { username: "Charlesponzu", telegram_id: "578257989", tp: 20, sl: -50 }
 ];
 
 config.telegram = config.telegram || {};
@@ -45,7 +44,7 @@ config.approved_accounts = accounts.map((account) => ({
 
 const output = YAML.stringify(config);
 const check = YAML.parse(output);
-if (check.telegram.groups.length !== 1 || check.telegram.groups[0].id !== groupId || check.approved_accounts.length !== 5) {
+if (check.telegram.groups.length !== 1 || check.telegram.groups[0].id !== groupId || check.approved_accounts.length !== 4) {
   throw new Error("config count validation failed");
 }
 
