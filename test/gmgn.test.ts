@@ -140,13 +140,13 @@ describe("GmgnExecutor", () => {
       status: "open",
       pnlPct: 400,
       realizedPnlPct: 0,
-      tp5Taken: false,
-      tp7Taken: false,
+      firstTargetTaken: false,
+      secondTargetTaken: false,
       trailingActive: false,
       openedAt: Date.now()
     };
 
-    const result = await gmgn.sell(position, 50, "take_profit_5x");
+    const result = await gmgn.sell(position, 50, "first_take_profit");
 
     expect(result.confirmed).toBe(true);
     expect(result.stdout).toContain("--percent 50");
