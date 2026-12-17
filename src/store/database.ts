@@ -1,13 +1,34 @@
-import Database from "better-sqlite3";
+import { DatabaseSync } from "node:sqlite";
+import type { AppConfig } from "../config.js";
 import type { DetectedToken, ExitReason, MarketSnapshot, Position, TradeIntent, TradeStatus } from "../domain.js";
 
 export class TraderDatabase {
-  private readonly db: Database.Database;
+  private readonly db: DatabaseSync;
 
   constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.migrate();
+    this.db = new DatabaseSync(path);
+    this.db.exec("pragma busy_timeout = 5000; pragma journal_mode = WAL");
+    this.transaction(() => this.migrate());
+  }
+
+  transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  heartbeat(connected: boolean): void {
+    this.db.prepare("insert or replace into worker_health (id, connected, seen_at) values (1, ?, ?)").run(Number(connected), Date.now());
+  }
+
+  workerOnline(): boolean {
+    return Boolean(this.db.prepare("select 1 from worker_health where connected = 1 and seen_at >= ?").get(Date.now() - 30000));
   }
 
   close(): void {
@@ -58,32 +79,38 @@ export class TraderDatabase {
     );
   }
 
-  hasDuplicate(token: DetectedToken, windowSeconds: number): boolean {
-    const since = Date.now() - windowSeconds * 1000;
-    const row = this.db.prepare(
-      `select id from token_reservations
-       where chain = ? and contract = ? and created_at >= ?
-       limit 1`
-    ).get(token.chain, token.contract, since);
-    return Boolean(row);
-  }
-
   reserveToken(token: DetectedToken, messageId: string): boolean {
-    try {
-      const result = this.db.prepare(`
-        insert into token_reservations (chain, contract, message_id, status, created_at)
-        values (?, ?, ?, 'reserved', ?)
-      `).run(token.chain, token.contract, messageId, Date.now());
-      return result.changes > 0;
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("UNIQUE")) {
-        return false;
-      }
-      throw error;
-    }
+    return this.reserveEntry(token, messageId) === null;
   }
 
-  markTokenReservation(token: DetectedToken, status: "bought" | "failed" | "rejected", txHash?: string, error?: string): void {
+  reserveEntry(token: DetectedToken, messageId: string, risk?: AppConfig["risk"], windowSeconds?: number): string | null {
+    return this.transaction(() => {
+      const key = [token.chain, token.contract];
+      const now = Date.now();
+      if (windowSeconds) {
+        this.db.prepare(`delete from token_reservations where chain=? and contract=?
+          and status in ('failed','rejected') and coalesce(updated_at, created_at) <= ?`)
+          .run(...key, now - windowSeconds * 1000);
+      }
+      if (this.db.prepare("select 1 from token_reservations where chain=? and contract=?").get(...key)
+          || this.db.prepare("select 1 from positions where chain=? and contract=? and status='open'").get(...key)) {
+        return "duplicate";
+      }
+      const count = (sql: string, ...args: number[]) => Number(this.db.prepare(sql).get(...args)?.n);
+      const pending = count("select count(*) n from token_reservations where status in ('reserved','uncertain','unpriced')");
+      if (risk?.max_open_positions && pending + count("select count(*) n from positions where status='open'") >= risk.max_open_positions) {
+        return "Maximum open positions reached";
+      }
+      if (risk?.max_daily_trades && count("select count(*) n from token_reservations where status in ('reserved','uncertain')") +
+          count("select count(*) n from trades where status='bought' and created_at >= ?", new Date().setHours(0,0,0,0)) >= risk.max_daily_trades) {
+        return "Maximum daily buys reached";
+      }
+      this.db.prepare("insert into token_reservations (chain, contract, message_id, status, created_at) values (?, ?, ?, 'reserved', ?)").run(...key, messageId, now);
+      return null;
+    });
+  }
+
+  markTokenReservation(token: DetectedToken, status: "bought" | "failed" | "rejected" | "uncertain" | "unpriced", txHash?: string, error?: string): void {
     this.db.prepare(`
       update token_reservations
       set status = ?, tx_hash = ?, error = ?, updated_at = ?
@@ -115,15 +142,15 @@ export class TraderDatabase {
     return Number(result.lastInsertRowid);
   }
 
-  openPosition(intent: TradeIntent, entryPriceUsd: number, txHash?: string, tokenQuantity?: number): number {
+  openPosition(intent: TradeIntent, entryPriceUsd: number, txHash?: string, tokenQuantity?: number, nativeExits = false, wallet?: string): number {
     const investmentUsd = tokenQuantity !== undefined ? entryPriceUsd * tokenQuantity : undefined;
     const result = this.db.prepare(`
       insert into positions (
         chain, contract, trader_username, trader_id, entry_price_usd, current_price_usd,
         peak_price_usd, amount, token_quantity, investment_usd, remaining_pct, status,
         entry_tx_hash, pnl_pct, pnl_usd, realized_pnl_pct, realized_pnl_usd, exit_strategy_json,
-        tp5_taken, tp7_taken, trailing_active, opened_at
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, ?, 0, 0, 0, ?)
+        tp5_taken, tp7_taken, trailing_active, opened_at, native_exits, wallet, slippage_bps
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, ?, 0, 0, 0, ?, ?, ?, ?)
     `).run(
       intent.token.chain,
       intent.token.contract,
@@ -137,14 +164,14 @@ export class TraderDatabase {
       investmentUsd ?? null,
       txHash ?? null,
       JSON.stringify(intent.exitStrategy),
-      Date.now()
+      Date.now(), Number(nativeExits), wallet ?? null, intent.slippageBps
     );
 
     return Number(result.lastInsertRowid);
   }
 
   openPositions(): Position[] {
-    const rows = this.db.prepare("select * from positions where status = 'open' order by opened_at asc").all() as DbPosition[];
+    const rows = this.db.prepare("select * from positions where status = 'open' order by opened_at asc").all() as unknown as DbPosition[];
     return rows.map(positionFromRow);
   }
 
@@ -156,9 +183,9 @@ export class TraderDatabase {
       : undefined;
     this.db.prepare(`
       update positions
-      set current_price_usd = ?, peak_price_usd = ?, pnl_pct = ?, pnl_usd = ?, updated_at = ?
-      where id = ?
-    `).run(market.priceUsd, peakPrice, pnlPct, pnlUsd ?? null, Date.now(), position.id);
+      set current_price_usd = ?, peak_price_usd = max(peak_price_usd, ?), pnl_pct = ?, pnl_usd = ?, updated_at = ?
+      where id = ? and status = 'open' and remaining_pct = ?
+    `).run(market.priceUsd, peakPrice, pnlPct, pnlUsd ?? null, Date.now(), position.id, position.remainingPct);
 
     this.db.prepare(`
       insert into price_snapshots (
@@ -180,49 +207,48 @@ export class TraderDatabase {
     );
   }
 
-  recordExit(position: Position, reason: ExitReason, requestedSellPct: number, txHash?: string, error?: string): void {
-    const actualSellPct = Math.min(position.remainingPct, requestedSellPct);
-    const remainingPct = error ? position.remainingPct : Math.max(0, position.remainingPct - actualSellPct);
-    const closed = !error && remainingPct <= 0.0001;
-    const realizedPnlPct = position.realizedPnlPct + (position.pnlPct * (actualSellPct / 100));
-    const realizedPnlUsd = (position.realizedPnlUsd ?? 0) + ((position.pnlUsd ?? 0) * (actualSellPct / Math.max(position.remainingPct, 1)));
+  claimExit(position: Position): boolean {
+    return Number(this.db.prepare(`update positions set exit_pending=1 where id=? and status='open'
+      and exit_pending=0 and remaining_pct=?`).run(position.id, position.remainingPct).changes) === 1;
+  }
 
-    this.db.prepare(`
-      insert into exits (position_id, reason, sell_pct, tx_hash, error, created_at)
-      values (?, ?, ?, ?, ?, ?)
-    `).run(position.id, reason, actualSellPct, txHash ?? null, error ?? null, Date.now());
+  recordExit(position: Position, reason: ExitReason, requestedSellPct: number, txHash?: string, error?: string, uncertain = false): void {
+    if (!(requestedSellPct > 0 && requestedSellPct <= 100)) throw new Error("Invalid exit percentage");
+    this.transaction(() => {
+      const row = this.db.prepare("select * from positions where id=? and status='open'").get(position.id) as unknown as DbPosition | undefined;
+      if (!row || row.remaining_pct !== position.remainingPct) throw new Error("Position changed during exit");
+      const sold = row.remaining_pct * requestedSellPct / 100;
+      const realized = error || row.token_quantity == null ? null
+        : (position.currentPriceUsd - row.entry_price_usd) * row.token_quantity * sold / 100;
+      this.db.prepare("insert into exits (position_id, reason, sell_pct, tx_hash, error, created_at, realized_usd) values (?, ?, ?, ?, ?, ?, ?)")
+        .run(position.id, reason, sold, txHash ?? null, error ?? null, Date.now(), realized);
+      if (error) {
+        this.db.prepare("update positions set exit_pending=? where id=?").run(Number(uncertain), position.id);
+        return;
+      }
+      const left = row.remaining_pct - sold;
+      const closed = requestedSellPct === 100;
+      const price = position.currentPriceUsd;
+      const change = price - row.entry_price_usd;
+      const pct = change / row.entry_price_usd * 100;
+      const usd = change * (row.token_quantity ?? 0);
+      this.db.prepare(`update positions set remaining_pct=?, status=?, exit_pending=0,
+        exit_tx_hash=coalesce(?,exit_tx_hash), closed_at=?, current_price_usd=?, peak_price_usd=max(peak_price_usd,?),
+        realized_pnl_pct=realized_pnl_pct+?, realized_pnl_usd=realized_pnl_usd+?, pnl_pct=?, pnl_usd=?,
+        tp5_taken=max(tp5_taken,?), tp7_taken=max(tp7_taken,?), momentum_taken=max(momentum_taken,?),
+        trailing_active=max(trailing_active,?), updated_at=? where id=?`).run(
+        closed ? 0 : left, closed ? "closed" : "open", txHash ?? null, closed ? Date.now() : null,
+        price, price, pct * sold / 100, usd * sold / 100, pct, row.token_quantity == null ? null : usd * left / 100,
+        Number(reason === "take_profit_5x"), Number(reason === "take_profit_7x"), Number(reason === "momentum_take_profit"),
+        Number(reason === "take_profit_5x" && position.exitStrategy?.trailing_stop_enabled !== false), Date.now(), position.id
+      );
+    });
+  }
 
-    if (error) return;
-
-    this.db.prepare(`
-      update positions
-      set remaining_pct = ?,
-          status = ?,
-          exit_tx_hash = coalesce(?, exit_tx_hash),
-          closed_at = case when ? then ? else closed_at end,
-          realized_pnl_pct = ?,
-          realized_pnl_usd = ?,
-          pnl_usd = case when ? then 0 else pnl_usd end,
-          tp5_taken = case when ? = 'take_profit_5x' then 1 else tp5_taken end,
-          tp7_taken = case when ? = 'take_profit_7x' then 1 else tp7_taken end,
-          trailing_active = case when ? = 'take_profit_5x' then 1 else trailing_active end,
-          updated_at = ?
-      where id = ?
-    `).run(
-      remainingPct,
-      closed ? "closed" : "open",
-      txHash ?? null,
-      closed ? 1 : 0,
-      Date.now(),
-      realizedPnlPct,
-      realizedPnlUsd,
-      closed ? 1 : 0,
-      reason,
-      reason,
-      reason,
-      Date.now(),
-      position.id
-    );
+  realizedHistory() {
+    return this.db.prepare(`select date(created_at / 1000, 'unixepoch') as day, sum(realized_usd) as usd
+      from exits where created_at >= ? and realized_usd is not null group by day order by day`)
+      .all(Date.now() - 90 * 86400000);
   }
 
   monitoringSnapshot(chatIds: Array<string | number> = []): {
@@ -240,15 +266,15 @@ export class TraderDatabase {
   } {
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);
-    const todayTrades = this.db.prepare("select count(*) as count from trades where created_at >= ?").get(dayStart.getTime()) as { count: number };
+    const todayTrades = this.db.prepare("select count(*) as count from trades where status='bought' and created_at >= ?").get(dayStart.getTime()) as { count: number };
     const openPositions = this.db.prepare("select count(*) as count from positions where status = 'open'").get() as { count: number };
     const closedPositions = this.db.prepare("select count(*) as count from positions where status = 'closed'").get() as { count: number };
-    const realizedPnl = this.db.prepare("select coalesce(sum(realized_pnl_pct), 0) as value from positions").get() as { value: number };
+    const realizedPnl = this.db.prepare("select coalesce(100 * sum(realized_pnl_usd) / nullif(sum(investment_usd * (100-remaining_pct)/100),0),0) as value from positions").get() as { value: number };
     const realizedPnlUsd = this.db.prepare("select coalesce(sum(realized_pnl_usd), 0) as value from positions").get() as { value: number };
-    const open = (this.db.prepare("select * from positions where status = 'open' order by pnl_pct desc").all() as DbPosition[]).map(positionFromRow);
-    const closed = (this.db.prepare("select * from positions where status = 'closed' order by closed_at desc limit 100").all() as DbPosition[]).map(positionFromRow);
-    const trades = this.db.prepare("select * from trades order by created_at desc limit 100").all() as DbTrade[];
-    const exits = this.db.prepare("select * from exits order by created_at desc limit 100").all() as DbExit[];
+    const open = (this.db.prepare("select * from positions where status = 'open' order by pnl_pct desc").all() as unknown as DbPosition[]).map(positionFromRow);
+    const closed = (this.db.prepare("select * from positions where status = 'closed' order by closed_at desc limit 100").all() as unknown as DbPosition[]).map(positionFromRow);
+    const trades = this.db.prepare("select * from trades order by created_at desc limit 100").all() as unknown as DbTrade[];
+    const exits = this.db.prepare("select * from exits order by created_at desc limit 100").all() as unknown as DbExit[];
     const eventRows = this.db.prepare(`
       select type, payload_json, created_at
       from events
@@ -260,6 +286,9 @@ export class TraderDatabase {
         'trade_submission_started',
         'trade_executed',
         'trade_failed',
+        'trade_uncertain',
+        'native_exits_missing',
+        'external_sell',
         'position_open_failed',
         'exit_execution_started',
         'exit_executed',
@@ -270,7 +299,7 @@ export class TraderDatabase {
       limit 500
     `).all() as Array<{ type: string; payload_json: string; created_at: number }>;
     const events = filterEventsByChat(eventRows, chatIds).slice(0, 100);
-    const messageRows = this.recentTelegramMessages(chatIds);
+    const messageRows = chatIds.length ? this.recentTelegramMessages(chatIds) : [];
     const messages = messageRows.map((row) => ({
       type: "message_observed",
       payload_json: JSON.stringify({
@@ -291,7 +320,7 @@ export class TraderDatabase {
   private recentTelegramMessages(chatIds: Array<string | number>): DbTelegramMessage[] {
     const filters = normalizedChatFilters(chatIds);
     if (filters.length === 0) {
-      return this.db.prepare("select * from telegram_messages order by observed_at desc limit 500").all() as DbTelegramMessage[];
+      return this.db.prepare("select * from telegram_messages order by observed_at desc limit 500").all() as unknown as DbTelegramMessage[];
     }
 
     const placeholders = filters.map(() => "?").join(", ");
@@ -300,11 +329,12 @@ export class TraderDatabase {
       where chat_id in (${placeholders})
       order by coalesce(message_at, observed_at) desc, observed_at desc
       limit 500
-    `).all(...filters) as DbTelegramMessage[];
+    `).all(...filters) as unknown as DbTelegramMessage[];
   }
 
   private migrate(): void {
     this.db.exec(`
+      create table if not exists worker_health (id integer primary key, connected integer, seen_at integer);
       create table if not exists trades (
         id integer primary key autoincrement,
         message_id text not null,
@@ -416,6 +446,12 @@ export class TraderDatabase {
       );
     `);
 
+    addColumnIfMissing(this.db, "exits", "realized_usd", "real");
+    addColumnIfMissing(this.db, "positions", "native_exits", "integer");
+    addColumnIfMissing(this.db, "positions", "exit_pending", "integer not null default 0");
+    addColumnIfMissing(this.db, "positions", "momentum_taken", "integer not null default 0");
+    addColumnIfMissing(this.db, "positions", "wallet", "text");
+    addColumnIfMissing(this.db, "positions", "slippage_bps", "integer");
     addColumnIfMissing(this.db, "positions", "token_quantity", "real");
     addColumnIfMissing(this.db, "positions", "investment_usd", "real");
     addColumnIfMissing(this.db, "positions", "pnl_usd", "real");
@@ -426,6 +462,11 @@ export class TraderDatabase {
 }
 
 interface DbPosition {
+  native_exits: number | null;
+  wallet: string | null;
+  slippage_bps: number | null;
+  exit_pending: number;
+  momentum_taken: number;
   id: number;
   chain: Position["chain"];
   contract: string;
@@ -498,6 +539,11 @@ function positionFromRow(row: DbPosition): Position {
     realizedPnlPct: row.realized_pnl_pct,
     realizedPnlUsd: row.realized_pnl_usd,
     exitStrategy: parseExitStrategy(row.exit_strategy_json),
+    nativeExits: row.native_exits == null ? undefined : Boolean(row.native_exits),
+    wallet: row.wallet ?? undefined,
+    slippageBps: row.slippage_bps ?? undefined,
+    exitPending: Boolean(row.exit_pending),
+    momentumTaken: Boolean(row.momentum_taken),
     tp5Taken: Boolean(row.tp5_taken),
     tp7Taken: Boolean(row.tp7_taken),
     trailingActive: Boolean(row.trailing_active),
@@ -527,7 +573,7 @@ function parseExitStrategy(value: string | null): Position["exitStrategy"] {
   }
 }
 
-function addColumnIfMissing(db: Database.Database, table: string, column: string, definition: string): void {
+function addColumnIfMissing(db: DatabaseSync, table: string, column: string, definition: string): void {
   const columns = db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>;
   if (columns.some((entry) => entry.name === column)) {
     return;
@@ -564,7 +610,7 @@ function filterEventsByChat(
   chatIds: Array<string | number>
 ): Array<{ type: string; payload_json: string; created_at: number }> {
   const filters = new Set(normalizedChatFilters(chatIds));
-  if (filters.size === 0) return events;
+  if (filters.size === 0) return [];
 
   return events.filter((event) => {
     const payload = parseJsonObject(event.payload_json) as { chatId?: unknown };

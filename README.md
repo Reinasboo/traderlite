@@ -32,6 +32,8 @@ Do not disable dry-run until Telegram monitoring, token detection, GMGN market r
 
 ## Install
 
+Use Node.js 22.13 or newer. The database uses the built-in `node:sqlite` module. Development commands compile TypeScript before starting.
+
 ```bash
 npm install
 npx skills add GMGNAI/gmgn-skills
@@ -64,6 +66,7 @@ TELEGRAM_SESSION=
 
 GMGN_CLI_PATH=gmgn-cli
 GMGN_DRY_RUN=true
+GMGN_DRY_RUN_MARKET_DATA=false
 GMGN_WALLET_ADDRESS=
 GMGN_SOLANA_WALLET_ADDRESS=
 GMGN_ETHEREUM_WALLET_ADDRESS=
@@ -128,6 +131,8 @@ telegram:
 
 ## Whitelist Traders
 
+An empty enabled group list accepts no messages. Numeric Telegram IDs take precedence over usernames, which take precedence over display names. For live trading, pin the numeric user and group IDs. Display names alone are ambiguous.
+
 Only approved accounts trigger buys:
 
 ```yaml
@@ -179,6 +184,14 @@ Dashboard defaults to:
 http://localhost:3000
 ```
 
+### Monitor views
+
+The Overview shows cumulative estimated realized P&L for 7, 30 or 90 UTC days. Only exits recorded with a known token quantity after the chart migration contribute. Historical rows without per-exit USD amounts remain in the ledger. The decorative line pattern indicates an empty chart.
+
+Execution lists recent trades and exits. Sources shows configured accounts, groups and masked wallet addresses. Activity separates worker events from Telegram messages. Search and filters apply to the loaded records. Select a row for details. Pausing refresh leaves the trading worker running.
+
+Run `npm run test:dashboard` with Playwright Chromium installed to check the dashboard against isolated data.
+
 ## Exit Strategy
 
 Default strategy:
@@ -199,15 +212,23 @@ When `GMGN_ATTACH_EXIT_ORDERS=true`, new live buys also include GMGN native cond
 - `loss_stop` at -60% for 100% of current holdings.
 - `profit_stop_trace` activated at 5x with a 50% drawdown callback for 100% of remaining holdings.
 
-The GMGN orders are the hard execution backup. The local monitor remains responsible for dashboard state, alerts, manual-close detection, and the momentum take-profit rule.
+Each new position stores its wallet and exit manager. When GMGN returns a `strategy_order_id`, GMGN alone executes exits. If native orders were requested but the confirmed receipt lacks a strategy ID, the worker manages exits and logs a warning. Verify this case against your GMGN account. The monitor tracks balances and estimates external sales from observed changes when the original quantity is known. This includes sales made outside the bot. Use `GMGN_ATTACH_EXIT_ORDERS=false` for worker-managed exits including the one-time momentum rule. Changing this setting affects new positions. Older positions without an ownership field use the current setting, so verify their existing orders before restarting.
+
+Exit percentages apply to current holdings. The ledger stores the fraction of the original quantity sold. Two consecutive 50% exits leave 25%. PnL uses fill prices where available and market estimates otherwise. Fees are excluded. Dashboard aggregate percentages use the known cost basis.
+
+### Simulation
+
+Offline dry runs use a placeholder entry price of $1 and skip market checks for exits. Set `GMGN_DRY_RUN_MARKET_DATA=true` with a GMGN API key for market-driven paper exits. This mode reads prices through the API and simulates swaps without wallet queries. The database path gets a `.dry-run.sqlite` or `.paper.sqlite` suffix so simulations cannot create live positions. Check older shared databases for simulated positions before enabling live execution.
 
 ## Risk Rules
 
-Duplicate protection is permanent per `(chain, contract)`. Once a token has been seen and reserved, later posts of that same token are blocked even if the first attempt failed or was rejected.
+Successful purchases stay blocked permanently per chain and contract. A new post can retry a definitive failure or rejected reservation after `duplicate_window_seconds`. Unresolved submissions remain blocked. A pending exit lock prevents overlapping or repeated sells. For an uncertain order, reconcile the order and wallet with GMGN before clearing the reservation or exit lock. A confirmed buy without an entry price is flagged for review and still consumes capacity.
+
+Amounts and maximum position sizes require an explicit native currency (SOL on Solana, ETH on Ethereum or Base, BNB on BSC). Incompatible units are rejected. The worker enforces `max_daily_trades` using confirmed buys since local midnight and pending entries. It checks `max_open_positions` in the same database transaction as the reservation. Optional liquidity, market cap and developer checks reject missing data. They require market reads even in simulation.
 
 ## Live Trading
 
-Live unattended execution requires all of these:
+Live unattended execution requires a matching wallet, credentials and explicit automation permission. Example settings follow.
 
 ```env
 GMGN_DRY_RUN=false
@@ -251,7 +272,7 @@ NOTIFY_TELEGRAM_CHAT_ID=<chat-or-user-id>
 
 Alerts are sent for startup, trade submission, confirmed buys, failed buys, exit submission, confirmed exits, and failed exits.
 
-The dashboard is read-only, but production deployments should still protect it:
+The dashboard binds to loopback by default when authentication is off. With authentication on, it listens on all interfaces. For Railway, enable authentication and use HTTPS. Override the bind address with `DASHBOARD_HOST` if needed. The connection indicator requires a Telegram-connected worker heartbeat within 30 seconds.
 
 ```env
 DASHBOARD_AUTH_ENABLED=true

@@ -47,6 +47,7 @@ export function evaluateExit(position: Position, market: MarketSnapshot, config:
   }
 
   if (
+    !position.momentumTaken &&
     strategy.momentum_take_profit_enabled &&
     position.tp5Taken &&
     multiple >= strategy.momentum_min_multiple &&

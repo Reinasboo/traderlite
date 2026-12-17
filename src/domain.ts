@@ -1,7 +1,7 @@
 export type Chain = "solana" | "ethereum" | "base" | "bsc";
-export type TradeStatus = "bought" | "sold" | "failed" | "rejected" | "skipped" | "duplicate";
+export type TradeStatus = "bought" | "sold" | "uncertain" | "failed" | "rejected" | "skipped" | "duplicate";
 export type PositionStatus = "open" | "closed";
-export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "trailing_stop" | "momentum_take_profit" | "manual_close";
+export type ExitReason = "stop_loss" | "take_profit_5x" | "take_profit_7x" | "trailing_stop" | "momentum_take_profit" | "manual_close" | "external_sell";
 
 export interface ExitStrategy {
   stop_loss_pct: number;
@@ -44,6 +44,7 @@ export interface MarketSnapshot {
   chain: Chain;
   contract: string;
   priceUsd: number;
+  developer?: string;
   liquidityUsd?: number;
   marketCapUsd?: number;
   volume5mUsd?: number;
@@ -74,6 +75,11 @@ export interface Position {
   realizedPnlPct: number;
   realizedPnlUsd?: number;
   exitStrategy?: ExitStrategy;
+  nativeExits?: boolean;
+  exitPending?: boolean;
+  momentumTaken?: boolean;
+  wallet?: string;
+  slippageBps?: number;
   tp5Taken: boolean;
   tp7Taken: boolean;
   trailingActive: boolean;

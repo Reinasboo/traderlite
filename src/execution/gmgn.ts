@@ -1,3 +1,5 @@
+import { nativeUnits } from "../worker/risk.js";
+import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
 import type { Chain, ExitStrategy, MarketSnapshot, Position, TradeIntent } from "../domain.js";
@@ -6,6 +8,7 @@ import type { ChainWallets } from "../config.js";
 export interface GmgnExecutorOptions {
   path: string;
   dryRun: boolean;
+  dryRunMarketData?: boolean;
   walletAddress?: string;
   walletAddresses?: ChainWallets;
   apiKeyEnv: string;
@@ -22,6 +25,7 @@ export interface GmgnExecutorOptions {
 export interface ExecutionResult {
   txHash?: string;
   orderId?: string;
+  strategyOrderId?: string;
   status?: string;
   confirmed: boolean;
   fillPriceUsd?: number;
@@ -36,11 +40,18 @@ export interface ExecutionResult {
   stderr: string;
 }
 
+export class UncertainOrderError extends Error {}
+
 export class GmgnExecutor {
+  wallet(chain: Chain): string {
+    return walletForChain(this.options, chain);
+  }
+
   constructor(private readonly options: GmgnExecutorOptions) {}
 
   async buy(intent: TradeIntent): Promise<ExecutionResult> {
     const input = currencyForChain(intent.token.chain);
+    const amount = nativeUnits(intent.amount, intent.token.chain);
     const wallet = walletForChain(this.options, intent.token.chain);
     const args = [
       "swap",
@@ -48,8 +59,8 @@ export class GmgnExecutor {
       "--from", wallet,
       "--input-token", input.address,
       "--output-token", intent.token.contract,
-      "--amount", toSmallestUnit(intent.amount, input.decimals),
-      "--slippage", String(Math.ceil(intent.slippageBps / 100)),
+      "--amount", amount,
+      "--slippage", slippagePct(intent.slippageBps),
       "--raw"
     ];
 
@@ -59,12 +70,15 @@ export class GmgnExecutor {
     appendConditionOrderFeeArgs(args, intent.token.chain, intent.priorityFee, this.options);
     appendAutomationConfirmation(args, this.options);
 
-    return this.executeSwap(args, swapParamsForBuy(intent, wallet, input.address, toSmallestUnit(intent.amount, input.decimals), this.options));
+    return this.executeSwap(args, swapParamsForBuy(intent, wallet, input.address, amount, this.options));
   }
 
   async sell(position: Position, sellPct: number, reason: string): Promise<ExecutionResult> {
+    if (position.nativeExits) throw new Error("GMGN manages exits for this position");
+    if (!(sellPct > 0 && sellPct <= 100)) throw new Error("Invalid sell percentage");
     const output = currencyForChain(position.chain);
     const wallet = walletForChain(this.options, position.chain);
+    if (position.wallet && position.wallet !== wallet) throw new Error("Position wallet mismatch");
     const args = [
       "swap",
       "--chain", toGmgnChain(position.chain),
@@ -72,7 +86,7 @@ export class GmgnExecutor {
       "--input-token", position.contract,
       "--output-token", output.address,
       "--percent", String(sellPct),
-      "--slippage", slippagePct(this.options.defaultSlippageBps),
+      "--slippage", slippagePct(position.slippageBps ?? this.options.defaultSlippageBps),
       "--raw"
     ];
 
@@ -84,17 +98,17 @@ export class GmgnExecutor {
   }
 
   async tokenSnapshot(chain: string, contract: string): Promise<MarketSnapshot | null> {
-    const info = await this.run(["token", "info", "--chain", toGmgnChain(chain), "--address", contract, "--raw"], false);
-    const kline = await this.run([
-      "market", "kline",
-      "--chain", toGmgnChain(chain),
-      "--address", contract,
-      "--resolution", "1m",
-      "--raw"
-    ], false);
-    const payload = parseJson(info.stdout);
+    if (this.options.dryRun && !this.options.dryRunMarketData) return null;
+    const network = toGmgnChain(chain);
+    const client = this.options.executionMode === "api" || this.options.dryRun ? await this.apiClient(false) : null;
+    const [payload, klinePayload] = await Promise.all([
+      client ? client.getTokenInfo(network, contract)
+        : this.run(["token", "info", "--chain", network, "--address", contract, "--raw"], false).then(r => parseJson(r.stdout)),
+      (client ? client.getTokenKline(network, contract, "1m")
+        : this.run(["market", "kline", "--chain", network, "--address", contract, "--resolution", "1m", "--raw"], false)
+          .then(r => parseJson(r.stdout))).catch(() => null)
+    ]);
     const data = objectFrom(payload?.data ?? payload);
-    const klinePayload = parseJson(kline.stdout);
     const candles = extractCandles(klinePayload);
     const priceUsd = numberFrom(getNested(data, ["price", "price"]) ?? data?.price_usd ?? data?.price ?? data?.usd_price);
 
@@ -106,8 +120,9 @@ export class GmgnExecutor {
       chain: chain as MarketSnapshot["chain"],
       contract,
       priceUsd,
-      liquidityUsd: numberFrom(data.liquidity ?? data.liquidity_usd),
-      marketCapUsd: numberFrom(data.market_cap ?? data.market_cap_usd),
+      developer: stringFrom(getNested(data, ["dev", "creator_address"]) ?? data.creator_address),
+      liquidityUsd: numberFrom(data.liquidity ?? data.liquidity_usd ?? getNested(data, ["pool", "liquidity"])),
+      marketCapUsd: numberFrom(data.market_cap ?? data.market_cap_usd) ?? numberFrom(priceUsd * Number(data.circulating_supply)),
       volume5mUsd: sumLast(candles, 5, "volume"),
       volume1hUsd: sumLast(candles, 60, "volume"),
       priceChange5mPct: changePct(candles, 5),
@@ -129,32 +144,31 @@ export class GmgnExecutor {
 
   private async executeSwap(args: string[], apiParams: Record<string, unknown>): Promise<ExecutionResult> {
     const submittedAt = Date.now();
-    const result = this.options.executionMode === "api" && !this.options.dryRun
-      ? await this.runApiSwap(apiParams)
-      : await this.runCliSwap(args);
-
-    const normalized = normalizeExecution(result);
-    if (isFailedStatus(normalized.status)) {
-      throw new Error(`GMGN order failed: ${normalized.status}`);
+    let result: ExecutionResult;
+    try {
+      result = this.options.executionMode === "api" && !this.options.dryRun
+        ? await this.runApiSwap(apiParams)
+        : await this.runCliSwap(args);
+    } catch (error) {
+      throw new UncertainOrderError(String(error));
     }
-
-    if (normalized.orderId && !normalized.confirmed && !this.options.dryRun) {
-      const confirmation = await this.pollOrder(normalized.orderId, String(apiParams.chain));
-      const confirmed = normalizeExecution(confirmation);
-      if (!confirmed.confirmed) {
-        throw new Error(`GMGN order was not confirmed after polling: ${confirmed.status ?? "unknown"}`);
+    let receipt = normalizeExecution(result);
+    if (receipt.orderId && !receipt.confirmed && !isFailedStatus(receipt.status) && !this.options.dryRun) {
+      try {
+        const polled = await this.pollOrder(receipt.orderId, String(apiParams.chain));
+        receipt = {
+          ...polled,
+          orderId: receipt.orderId,
+          strategyOrderId: polled.strategyOrderId ?? receipt.strategyOrderId,
+          txHash: polled.txHash ?? receipt.txHash
+        };
+      } catch (error) {
+        throw new UncertainOrderError("Could not verify order " + receipt.orderId + ": " + String(error));
       }
-
-      return {
-        ...confirmed,
-        confirmationMs: Date.now() - submittedAt
-      };
     }
-
-    return {
-      ...normalized,
-      confirmationMs: Date.now() - submittedAt
-    };
+    if (isFailedStatus(receipt.status)) throw new Error("GMGN order failed: " + receipt.status);
+    if (!receipt.confirmed) throw new UncertainOrderError("Unconfirmed GMGN order " + (receipt.orderId ?? "without ID") + ": " + (receipt.status ?? "unknown"));
+    return { ...receipt, confirmationMs: Date.now() - submittedAt };
   }
 
   private async runCliSwap(args: string[]): Promise<ExecutionResult> {
@@ -207,8 +221,11 @@ export class GmgnExecutor {
     }
 
     const env = executionEnv(this.options);
+    const bundled = this.options.path === "gmgn-cli";
+    const executable = bundled ? process.execPath : this.options.path;
+    const argv = bundled ? [createRequire(import.meta.url).resolve("gmgn-cli"), ...args] : args;
     return new Promise((resolve, reject) => {
-      const child = spawn(this.options.path, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(executable, argv, { timeout: 30000, env, stdio: ["ignore", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
 
@@ -235,7 +252,7 @@ export class GmgnExecutor {
     const { OpenApiClient } = await import("gmgn-cli/dist/client/OpenApiClient.js");
     return new OpenApiClient({
       apiKey: process.env[this.options.apiKeyEnv] as string,
-      privateKeyPem: process.env[this.options.privateKeyEnv] ? normalizeGmgnPrivateKey(process.env[this.options.privateKeyEnv] as string) : undefined,
+      privateKeyPem: requirePrivateKey && process.env[this.options.privateKeyEnv] ? normalizeGmgnPrivateKey(process.env[this.options.privateKeyEnv] as string) : undefined,
       host: this.options.apiHost
     });
   }
@@ -269,14 +286,15 @@ function normalizeExecution(result: ExecutionResult): ExecutionResult {
     raw: result.raw ?? payload,
     txHash,
     orderId,
+    strategyOrderId: stringFrom(data.strategy_order_id ?? data.strategyOrderId ?? payload.strategy_order_id),
     status,
-    confirmed: result.confirmed || isConfirmedStatus(status) || Boolean(txHash && !orderId && !status),
+    confirmed: result.confirmed || isConfirmedStatus(status),
     fillPriceUsd: numberFrom(report.price_usd ?? data.price_usd) ?? result.fillPriceUsd ?? extractFillPrice(result.stdout),
     inputAmount: stringFrom(report.input_amount),
     outputAmount: stringFrom(report.output_amount),
     outputToken: stringFrom(report.output_token),
-    inputTokenDecimals: numberFrom(report.input_token_decimals),
-    outputTokenDecimals: numberFrom(report.output_token_decimals)
+    inputTokenDecimals: decimalsFrom(report.input_token_decimals),
+    outputTokenDecimals: decimalsFrom(report.output_token_decimals)
   };
 }
 
@@ -292,6 +310,11 @@ function objectFrom(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function decimalsFrom(value: unknown): number | undefined {
+  if (value === 0 || value === "0") return 0;
+  return numberFrom(value);
+}
+
 function numberFrom(value: unknown): number | undefined {
   const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(number) && number > 0 ? number : undefined;
@@ -301,13 +324,6 @@ function toGmgnChain(chain: string): string {
   if (chain === "solana") return "sol";
   if (chain === "ethereum") return "eth";
   return chain;
-}
-
-function walletForRun(options: GmgnExecutorOptions): string {
-  const wallet = options.walletAddress || process.env.GMGN_WALLET_ADDRESS;
-  if (wallet) return wallet;
-  if (options.dryRun) return "dry-run-wallet";
-  throw new Error("GMGN_WALLET_ADDRESS is required for live GMGN swaps.");
 }
 
 function walletForChain(options: GmgnExecutorOptions, chain: string): string {
@@ -399,7 +415,7 @@ function executionEnv(options: GmgnExecutorOptions): NodeJS.ProcessEnv {
     ...process.env,
     GMGN_API_KEY: process.env[options.apiKeyEnv],
     GMGN_PRIVATE_KEY: privateKey ? normalizeGmgnPrivateKey(privateKey) : undefined,
-    GMGN_WALLET_ADDRESS: walletForRun(options)
+    GMGN_WALLET_ADDRESS: options.walletAddress || process.env.GMGN_WALLET_ADDRESS
   };
 }
 
@@ -494,13 +510,13 @@ function swapParamsForSell(position: Position, fromAddress: string, outputToken:
     output_token: outputToken,
     input_amount: "0",
     input_amount_bps: String(Math.round(sellPct * 100)),
-    slippage: Number(slippagePct(options.defaultSlippageBps)),
+    slippage: Number(slippagePct(position.slippageBps ?? options.defaultSlippageBps)),
     is_anti_mev: position.chain !== "base"
   };
 }
 
 function slippagePct(slippageBps: number): string {
-  return String(Math.ceil(slippageBps / 100));
+  return String(slippageBps / 100);
 }
 
 function currencyForChain(chain: string): { address: string; decimals: number } {
@@ -509,14 +525,6 @@ function currencyForChain(chain: string): { address: string; decimals: number } 
   if (chain === "base") return { address: "0x0000000000000000000000000000000000000000", decimals: 18 };
   if (chain === "ethereum") return { address: "0x0000000000000000000000000000000000000000", decimals: 18 };
   throw new Error(`Unsupported chain: ${chain}`);
-}
-
-function toSmallestUnit(amount: string, decimals: number): string {
-  const match = amount.trim().match(/^(\d+(?:\.\d+)?)/);
-  if (!match) throw new Error(`Invalid amount: ${amount}`);
-  const [whole, fraction = ""] = match[1].split(".");
-  const padded = `${fraction}${"0".repeat(decimals)}`.slice(0, decimals);
-  return `${whole}${padded}`.replace(/^0+(?=\d)/, "");
 }
 
 function getNested(object: unknown, path: string[]): unknown {
@@ -534,7 +542,8 @@ interface CandleLike {
 }
 
 function extractCandles(payload: Record<string, unknown> | null): CandleLike[] {
-  const rows = (payload?.data ?? payload) as unknown;
+  const data = payload?.data ?? payload;
+  const rows = objectFrom(data).list ?? objectFrom(data).candles ?? data;
   if (!Array.isArray(rows)) return [];
   return rows.map((row) => {
     if (Array.isArray(row)) {
@@ -556,17 +565,17 @@ function sumLast(candles: CandleLike[], count: number, key: keyof CandleLike): n
 
 function changePct(candles: CandleLike[], lookback: number): number | undefined {
   const recent = candles.at(-1)?.close;
-  const previous = candles.at(-lookback)?.close;
+  const previous = candles.at(-lookback - 1)?.close;
   if (!recent || !previous) return undefined;
   return ((recent - previous) / previous) * 100;
 }
 
 function isConfirmedStatus(status: string | undefined): boolean {
-  return ["confirmed", "successful", "success"].includes(String(status ?? "").toLowerCase());
+  return ["confirmed", "successful"].includes(String(status ?? "").toLowerCase());
 }
 
 function isFailedStatus(status: string | undefined): boolean {
-  return ["failed", "expired", "error"].includes(String(status ?? "").toLowerCase());
+  return ["failed", "expired", "error", "rejected", "cancelled", "canceled"].includes(String(status ?? "").toLowerCase());
 }
 
 function stringFrom(value: unknown): string | undefined {

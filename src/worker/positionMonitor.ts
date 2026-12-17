@@ -1,11 +1,11 @@
 import pino from "pino";
 import type { AppConfig } from "../config.js";
 import type { Position } from "../domain.js";
-import { GmgnExecutor } from "../execution/gmgn.js";
+import { GmgnExecutor, UncertainOrderError } from "../execution/gmgn.js";
 import { TelegramNotifier } from "../notifications/telegramNotifier.js";
 import { evaluateExit } from "../strategy/exitStrategy.js";
 import { TraderDatabase } from "../store/database.js";
-import { isManuallyClosed, manualCloseSellPct } from "./manualClose.js";
+import { extractTokenBalance } from "./manualClose.js";
 
 const EXIT_FAILURE_RETRY_COOLDOWN_MS = 30_000;
 
@@ -18,9 +18,15 @@ export function startPositionMonitor(
 ): NodeJS.Timeout {
   const activeExits = new Set<number>();
   const nextExitAttemptAt = new Map<number, number>();
-  const run = async () => {
+  const run = () => {
     const positions = db.openPositions();
-    await Promise.allSettled(positions.map((position) => evaluatePosition(config, db, gmgn, logger, notifier, activeExits, nextExitAttemptAt, position)));
+    for (const position of positions) {
+      if (activeExits.has(position.id)) continue;
+      activeExits.add(position.id);
+      void evaluatePosition(config, db, gmgn, logger, notifier, nextExitAttemptAt, position)
+        .catch(error => logger.error({ positionId: position.id, error: String(error) }, "position check failed"))
+        .finally(() => activeExits.delete(position.id));
+    }
   };
 
   void run();
@@ -35,39 +41,52 @@ async function evaluatePosition(
   gmgn: GmgnExecutor,
   logger: pino.Logger,
   notifier: TelegramNotifier,
-  activeExits: Set<number>,
   nextExitAttemptAt: Map<number, number>,
   position: Position
 ): Promise<void> {
-  if (activeExits.has(position.id)) {
+  if (position.wallet && position.wallet !== gmgn.wallet(position.chain)) {
+    logger.error({ positionId: position.id }, "configured wallet changed, skipping position");
     return;
   }
-
-  const currentBalance = await gmgn.tokenBalance(position.chain, position.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
-  if (isManuallyClosed(currentBalance)) {
-    const marketForClose = await gmgn.tokenSnapshot(position.chain, position.contract).catch(() => null);
-    const refreshed = marketForClose
-      ? { ...position, currentPriceUsd: marketForClose.priceUsd, peakPriceUsd: Math.max(position.peakPriceUsd, marketForClose.priceUsd), pnlPct: ((marketForClose.priceUsd - position.entryPriceUsd) / position.entryPriceUsd) * 100 }
-      : position;
-    db.recordExit(refreshed, "manual_close", manualCloseSellPct(refreshed));
-    db.logEvent("manual_close_detected", { positionId: position.id, token: position.contract, tokenBalance: currentBalance });
-    await notifier.send("Manual Close Detected", {
-      position: position.id,
-      token: position.contract,
-      remaining_pct: refreshed.remainingPct,
-      pnl_pct: refreshed.pnlPct.toFixed(2)
-    });
+  if (config.gmgn.dry_run && !config.gmgn.dry_run_market_data) return;
+  const [balance, market] = await Promise.all([
+    config.gmgn.dry_run ? undefined : gmgn.tokenBalance(position.chain, position.contract).then(extractTokenBalance),
+    gmgn.tokenSnapshot(position.chain, position.contract).catch(() => null)
+  ]);
+  if (!config.gmgn.dry_run && (balance === undefined || balance < 0)) {
+    logger.warn({ positionId: position.id }, "wallet balance unavailable");
     return;
   }
-
-  const market = await gmgn.tokenSnapshot(position.chain, position.contract);
+  const refreshed = { ...position, currentPriceUsd: market?.priceUsd ?? position.currentPriceUsd };
+  if (market) db.updateMarketSnapshot(position, market);
+  if (balance === 0) {
+    db.recordExit(refreshed, "manual_close", 100);
+    db.logEvent("manual_close_detected", { positionId: position.id, token: position.contract });
+    await notifier.send("Wallet Position Closed", { position: position.id, token: position.contract });
+    return;
+  }
+  if (position.exitPending) return;
+  if (balance !== undefined && position.tokenQuantity) {
+    const expected = position.tokenQuantity * position.remainingPct / 100;
+    if (balance < expected * (1 - 1e-8)) {
+      const sold = 100 * (1 - balance / expected);
+      db.recordExit(refreshed, "external_sell", sold);
+      db.logEvent("external_sell", { positionId: position.id, balance, sold });
+      return;
+    }
+    if (balance > expected * (1 + 1e-8)) {
+      logger.warn({ positionId: position.id }, "balance exceeds tracked position, skipping wallet-wide sell");
+      return;
+    }
+  }
+  // Legacy rows predate persisted ownership. Respect the configured owner for those rows.
+  if (position.nativeExits ?? (!config.gmgn.dry_run && config.gmgn.attach_exit_orders)) return;
   if (!market) {
     db.logEvent("price_snapshot_missing", { positionId: position.id, contract: position.contract });
     return;
   }
 
-  db.updateMarketSnapshot(position, market);
-  const refreshed = { ...position, currentPriceUsd: market.priceUsd, peakPriceUsd: Math.max(position.peakPriceUsd, market.priceUsd), pnlPct: ((market.priceUsd - position.entryPriceUsd) / position.entryPriceUsd) * 100 };
+  refreshed.pnlPct = (market.priceUsd / position.entryPriceUsd - 1) * 100;
   const decision = evaluateExit(refreshed, market, config);
 
   if (!decision) {
@@ -80,7 +99,9 @@ async function evaluatePosition(
     return;
   }
 
-  activeExits.add(position.id);
+  if (!db.claimExit(position)) return;
+  let submitted = false;
+  let persisted = false;
   try {
     const startedAt = Date.now();
     db.logEvent("exit_execution_started", {
@@ -97,9 +118,12 @@ async function evaluatePosition(
       pnl_pct: refreshed.pnlPct.toFixed(2)
     });
     const result = await gmgn.sell(refreshed, decision.sellPct, decision.reason);
+    submitted = true;
     const finishedAt = Date.now();
     const tokenBalance = await gmgn.tokenBalance(position.chain, position.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
-    db.recordExit(refreshed, decision.reason, decision.sellPct, result.txHash);
+    const filled = result.fillPriceUsd ? { ...refreshed, currentPriceUsd: result.fillPriceUsd } : refreshed;
+    db.recordExit(filled, decision.reason, decision.sellPct, result.txHash);
+    persisted = true;
     db.logEvent("exit_executed", {
       positionId: position.id,
       reason: decision.reason,
@@ -129,12 +153,12 @@ async function evaluatePosition(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    db.recordExit(refreshed, decision.reason, decision.sellPct, undefined, message);
+    if (persisted) throw error;
+    const uncertain = submitted || error instanceof UncertainOrderError;
+    db.recordExit(refreshed, decision.reason, decision.sellPct, undefined, message, uncertain);
     db.logEvent("exit_failed", { positionId: position.id, reason: decision.reason, error: message });
     nextExitAttemptAt.set(position.id, Date.now() + EXIT_FAILURE_RETRY_COOLDOWN_MS);
-    await notifier.send("Exit Failed", { position: position.id, token: position.contract, reason: decision.reason, error: message });
+    await notifier.send(uncertain ? "Exit Needs Review" : "Exit Failed", { position: position.id, token: position.contract, reason: decision.reason, error: message });
     logger.error({ positionId: position.id, error: message }, "exit failed");
-  } finally {
-    activeExits.delete(position.id);
   }
 }

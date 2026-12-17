@@ -50,7 +50,8 @@ const ConfigSchema = z.object({
     path: z.string().min(1).default("./trader-lite.sqlite")
   }).default({ path: "./trader-lite.sqlite" }),
   gmgn: z.object({
-    path: z.string().min(1).default("gmgn"),
+    path: z.string().min(1).default("gmgn-cli"),
+    dry_run_market_data: z.boolean().default(false),
     dry_run: z.boolean().default(true),
     wallet_address: z.string().optional(),
     wallet_addresses: z.object({
@@ -87,6 +88,7 @@ const ConfigSchema = z.object({
     })
   }),
   risk: z.object({
+    max_market_cap: z.number().positive().optional(),
     min_liquidity: z.number().positive().optional(),
     max_position_size: z.string().optional(),
     blacklist_tokens: z.array(z.string()).default([]),
@@ -110,7 +112,11 @@ export type ChainWallets = Partial<Record<Chain, string>>;
 
 export function loadConfig(path = process.env.CONFIG_PATH ?? "config.example.yaml"): AppConfig {
   const raw = process.env.CONFIG_YAML?.trim() ? process.env.CONFIG_YAML : readFileSync(path, "utf8");
-  return ConfigSchema.parse(applyEnvOverrides(YAML.parse(raw)));
+  const config = ConfigSchema.parse(applyEnvOverrides(YAML.parse(raw)));
+  if (config.gmgn.dry_run && config.database.path !== ":memory:") {
+    config.database.path += config.gmgn.dry_run_market_data ? ".paper.sqlite" : ".dry-run.sqlite";
+  }
+  return config;
 }
 
 export function profileForAccount(config: AppConfig, account: AppConfig["approved_accounts"][number]): AccountProfile {
@@ -144,6 +150,7 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   setString(dashboard, "password", process.env.DASHBOARD_PASSWORD);
   setString(database, "path", process.env.DATABASE_PATH);
   setString(gmgn, "path", process.env.GMGN_CLI_PATH);
+  setBoolean(gmgn, "dry_run_market_data", process.env.GMGN_DRY_RUN_MARKET_DATA);
   setBoolean(gmgn, "dry_run", process.env.GMGN_DRY_RUN);
   setString(gmgn, "wallet_address", process.env.GMGN_WALLET_ADDRESS);
   setString(walletAddresses, "solana", process.env.GMGN_SOLANA_WALLET_ADDRESS);
@@ -186,6 +193,10 @@ function setNumber(target: Record<string, unknown>, key: string, value: string |
 
 function setBoolean(target: Record<string, unknown>, key: string, value: string | undefined): void {
   if (value !== undefined && value.trim() !== "") {
-    target[key] = ["1", "true", "yes", "on"].includes(value.toLowerCase());
+    const normalized = value.trim().toLowerCase();
+    if (!["1", "true", "yes", "on", "0", "false", "no", "off"].includes(normalized)) {
+      throw new Error("Invalid boolean setting for " + key);
+    }
+    target[key] = ["1", "true", "yes", "on"].includes(normalized);
   }
 }

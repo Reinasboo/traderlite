@@ -22,6 +22,7 @@ database:
 gmgn:
   path: "gmgn-cli"
   dry_run: true
+  dry_run_market_data: false
   wallet_address: ""
   wallet_addresses:
     solana: ""
@@ -52,6 +53,12 @@ trade:
     momentum_min_multiple: 5
     momentum_negative_change_5m_pct: -15
 risk:
+  # Optional checks require market data. Missing facts block the trade.
+  # min_liquidity: 10000
+  # max_market_cap: 5000000
+  # max_position_size: "0.05 SOL"
+  blacklist_tokens: []
+  blacklist_developers: []
   max_daily_trades: 25
   max_open_positions: 10
 approved_accounts:

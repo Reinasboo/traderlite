@@ -5,8 +5,8 @@ export function findApprovedAccount(config: AppConfig, trader: TraderIdentity, c
   return config.approved_accounts.find((account) => {
     if (!account.enabled) return false;
     if (!matchesGroupScope(account.groups, chatId)) return false;
-    if (account.telegram_id && trader.telegramId && String(account.telegram_id) === trader.telegramId) return true;
-    if (account.username && trader.username && normalize(account.username) === normalize(trader.username)) return true;
+    if (account.telegram_id != null) return String(account.telegram_id) === trader.telegramId;
+    if (account.username) return Boolean(trader.username && normalize(account.username) === normalize(trader.username));
     if (account.display_name && trader.displayName && account.display_name.toLowerCase() === trader.displayName.toLowerCase()) return true;
     return false;
   }) ?? null;

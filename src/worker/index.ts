@@ -1,12 +1,12 @@
 import pino from "pino";
 import { loadConfig, profileForAccount } from "../config.js";
-import { GmgnExecutor } from "../execution/gmgn.js";
+import { GmgnExecutor, UncertainOrderError } from "../execution/gmgn.js";
 import { TelegramNotifier } from "../notifications/telegramNotifier.js";
 import { detectTokens } from "../parser/tokenDetector.js";
 import { TraderDatabase } from "../store/database.js";
 import { findApprovedAccount } from "./accounts.js";
 import { resolveDelay, sleep } from "./delay.js";
-import { rejectionReason } from "./risk.js";
+import { needsMarketCheck, rejectionReason } from "./risk.js";
 import { readRecentGroupMessages, startTelegramListener } from "./telegram.js";
 import { startPositionMonitor } from "./positionMonitor.js";
 
@@ -17,6 +17,7 @@ const notifier = new TelegramNotifier(config);
 const gmgn = new GmgnExecutor({
   path: config.gmgn.path,
   dryRun: config.gmgn.dry_run,
+  dryRunMarketData: config.gmgn.dry_run_market_data,
   walletAddress: config.gmgn.wallet_address,
   walletAddresses: config.gmgn.wallet_addresses,
   apiKeyEnv: config.gmgn.api_key_env,
@@ -33,6 +34,9 @@ let firstLiveTradeObserved = false;
 const workerStartedAt = Date.now();
 const processedLiveMessages = new Set<string>();
 const telegramPollIntervalMs = Number(process.env.TELEGRAM_POLL_INTERVAL_MS ?? 10000);
+if (!Number.isSafeInteger(telegramPollIntervalMs) || telegramPollIntervalMs < 1000) {
+  throw new Error("TELEGRAM_POLL_INTERVAL_MS must be at least 1000");
+}
 
 logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length }, "starting telegram alpha copy trader");
 startPositionMonitor(config, db, gmgn, logger, notifier);
@@ -45,6 +49,7 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
     return;
   }
   processedLiveMessages.add(messageKey);
+  if (processedLiveMessages.size > 50000) processedLiveMessages.delete(processedLiveMessages.values().next().value!);
 
   const handlerStartedAt = Date.now();
   const tokens = detectTokens(message.text);
@@ -138,7 +143,8 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
   }, "approved token message detected");
 
   for (const token of tokens) {
-    const reason = rejectionReason(config, token);
+    const market = needsMarketCheck(config.risk) ? await gmgn.tokenSnapshot(token.chain, token.contract).catch(() => null) : null;
+    const reason = rejectionReason(config, token, profile.amount, market);
     const intent = {
       token,
       trader: message.sender,
@@ -152,7 +158,7 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
     };
 
     if (reason) {
-      db.recordTrade(intent, reason.includes("Duplicate") ? "duplicate" : "rejected", undefined, reason);
+      db.recordTrade(intent, "rejected", undefined, reason);
       db.logEvent("contract_message_skipped", {
         ...baseDecisionPayload,
         token,
@@ -166,15 +172,18 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
     }
 
     const reserveStartedAt = Date.now();
-    if (!db.reserveToken(token, message.id)) {
-      db.recordTrade(intent, "duplicate", undefined, "Token already seen before. Duplicate posts are blocked.");
+    const blocked = db.reserveEntry(token, message.id, config.risk, config.trade.duplicate_window_seconds);
+    if (blocked) {
+      const duplicate = blocked === "duplicate";
+      db.recordTrade(intent, duplicate ? "duplicate" : "rejected", undefined, blocked);
+      void notifier.send(duplicate ? "Duplicate Blocked" : "Trade Rejected", { token: token.contract, reason: blocked });
       db.logEvent("contract_message_skipped", {
         ...baseDecisionPayload,
         token,
         approved: true,
         matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
-        reason: "duplicate_contract",
-        action: "duplicate_blocked"
+        reason: blocked,
+        action: duplicate ? "duplicate_blocked" : "trade_rejected"
       });
       continue;
     }
@@ -183,6 +192,8 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
     const delayMs = resolveDelay(profile.delay_ms);
     await sleep(delayMs);
 
+    let confirmed = false;
+    let persisted = false;
     try {
       const executionStartedAt = Date.now();
       logger.info({ token, delayMs, latencyMs: executionStartedAt - message.receivedAt }, "gmgn execution starting");
@@ -208,22 +219,35 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
         latency_ms: executionStartedAt - message.receivedAt
       });
       const result = await gmgn.buy(intent);
+      confirmed = true;
       const executionFinishedAt = Date.now();
       const verificationStartedAt = Date.now();
       const tokenBalance = await gmgn.tokenBalance(token.chain, token.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
-      const verificationFinishedAt = Date.now();
-      const entryPrice = result.fillPriceUsd ?? (await gmgn.tokenSnapshot(token.chain, token.contract))?.priceUsd ?? (config.gmgn.dry_run ? 1 : undefined);
-      db.recordTrade(intent, "bought", result.txHash);
-      db.markTokenReservation(token, "bought", result.txHash);
-
-      if (!entryPrice) {
+      const entryPrice = result.fillPriceUsd
+        ?? (await gmgn.tokenSnapshot(token.chain, token.contract).catch(() => null))?.priceUsd
+        ?? market?.priceUsd
+        ?? (config.gmgn.dry_run && !config.gmgn.dry_run_market_data ? 1 : undefined);
+      const tokenQuantity = tokenQuantityFromBuyResult(result.outputToken, result.outputAmount, result.outputTokenDecimals, token.contract);
+      const nativeExits = !config.gmgn.dry_run && Boolean(result.strategyOrderId);
+      const positionId = db.transaction(() => {
+        db.recordTrade(intent, "bought", result.txHash);
+        db.markTokenReservation(token, entryPrice ? "bought" : "unpriced", result.txHash);
+        if (!entryPrice) return undefined;
+        return db.openPosition(intent, entryPrice, result.txHash, tokenQuantity,
+          nativeExits, gmgn.wallet(token.chain));
+      });
+      persisted = true;
+      if (!positionId || !entryPrice) {
         db.logEvent("position_open_failed", { token, reason: "missing_entry_price", txHash: result.txHash });
         await notifier.send("Position Open Failed", { token: token.contract, reason: "missing entry price", tx: result.txHash });
         continue;
       }
 
-      const tokenQuantity = tokenQuantityFromBuyResult(result.outputToken, result.outputAmount, result.outputTokenDecimals, token.contract);
-      const positionId = db.openPosition(intent, entryPrice, result.txHash, tokenQuantity);
+      if (!config.gmgn.dry_run && config.gmgn.attach_exit_orders && !nativeExits) {
+        db.logEvent("native_exits_missing", { positionId, orderId: result.orderId, action: "worker_managed" });
+        void notifier.send("No GMGN Strategy ID", { position: positionId, action: "Worker managing exits" });
+      }
+      const verificationFinishedAt = Date.now();
       const timings = {
         telegramToHandlerMs: handlerStartedAt - message.receivedAt,
         parseMs: parsedAt - handlerStartedAt,
@@ -244,6 +268,7 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
         positionId,
         txHash: result.txHash,
         orderId: result.orderId,
+        strategyOrderId: result.strategyOrderId,
         status: result.status,
         confirmed: result.confirmed,
         receipt: {
@@ -272,9 +297,16 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
       });
     } catch (error) {
       const messageText = error instanceof Error ? error.message : String(error);
-      db.recordTrade(intent, "failed", undefined, messageText);
-      db.markTokenReservation(token, "failed", undefined, messageText);
-      db.logEvent("trade_failed", {
+      if (persisted) {
+        logger.error({ error: messageText, token }, "post-trade reporting failed");
+        continue;
+      }
+      const status = confirmed || error instanceof UncertainOrderError ? "uncertain" : "failed";
+      db.transaction(() => {
+        db.recordTrade(intent, status, undefined, messageText);
+        db.markTokenReservation(token, status, undefined, messageText);
+      });
+      db.logEvent(status === "failed" ? "trade_failed" : "trade_uncertain", {
         token,
         messageId: message.id,
         chatId: message.chatId,
@@ -282,7 +314,7 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
         matchedAccount: approvedAccount.username ?? approvedAccount.telegram_id ?? approvedAccount.display_name,
         error: messageText
       });
-      await notifier.send("Trade Failed", { token: token.contract, error: messageText });
+      await notifier.send(status === "failed" ? "Trade Failed" : "Trade Needs Review", { token: token.contract, error: messageText });
       logger.error({ error: messageText, token }, "trade failed");
     }
   }
@@ -290,6 +322,10 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
 
 const me = await client.getMe();
 notifier.setClient(client);
+const heartbeat = () => db.heartbeat(Boolean(client.connected));
+heartbeat();
+setInterval(heartbeat, 10000).unref();
+process.on("exit", () => db.heartbeat(false));
 const recentMessages = await readRecentGroupMessages(client, config, Number(process.env.TELEGRAM_FEED_BACKFILL_LIMIT ?? 500));
 for (const message of recentMessages) {
   const tokens = detectTokens(message.text);
@@ -333,11 +369,12 @@ await notifier.send("Trader Lite Connected", {
 startLivePolling();
 
 function tokenQuantityFromBuyResult(outputToken: string | undefined, outputAmount: string | undefined, outputTokenDecimals: number | undefined, contract: string): number | undefined {
-  if (!outputAmount || outputTokenDecimals === undefined || outputToken !== contract) {
+  if (!outputAmount || outputTokenDecimals === undefined || (contract.startsWith("0x") ? outputToken?.toLowerCase() !== contract : outputToken !== contract)) {
     return undefined;
   }
 
-  return Number(outputAmount) / 10 ** outputTokenDecimals;
+  const quantity = Number(outputAmount) / 10 ** outputTokenDecimals;
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : undefined;
 }
 
 function startLivePolling(): void {
