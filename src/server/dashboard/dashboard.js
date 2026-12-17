@@ -276,7 +276,7 @@ function rules() {
     row(
       "Second target",
       s.second_take_profit_multiple
-        ? `Sell ${s.take_profit_sell_pct}% of remainder`
+        ? `Sell ${s.second_take_profit_sell_pct ?? s.take_profit_sell_pct}% of remainder`
         : "No second sale",
       s.second_take_profit_multiple
         ? s.second_take_profit_multiple + "x"

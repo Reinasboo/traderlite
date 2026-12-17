@@ -6,12 +6,13 @@ import type { Chain, ExitStrategy } from "./domain.js";
 
 const ExitStrategySchema = z.object({
   stop_loss_pct: z.number().max(0).default(-60),
-  first_take_profit_multiple: z.number().positive().default(5),
-  second_take_profit_multiple: z.number().positive().nullable().optional().default(7),
-  take_profit_sell_pct: z.number().positive().max(100).default(50),
-  trailing_stop_enabled: z.boolean().default(true),
+  first_take_profit_multiple: z.number().positive().default(4),
+  second_take_profit_multiple: z.number().positive().nullable().optional().default(10),
+  take_profit_sell_pct: z.number().positive().max(100).default(60),
+  second_take_profit_sell_pct: z.number().positive().max(100).default(50),
+  trailing_stop_enabled: z.boolean().default(false),
   trailing_drawdown_pct: z.number().negative().default(-50),
-  momentum_take_profit_enabled: z.boolean().default(true),
+  momentum_take_profit_enabled: z.boolean().default(false),
   momentum_min_multiple: z.number().positive().default(5),
   momentum_negative_change_5m_pct: z.number().negative().default(-15)
 });
@@ -75,17 +76,7 @@ const ConfigSchema = z.object({
     default_delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0),
     duplicate_window_seconds: z.number().int().positive().default(86_400),
     exit_monitor_interval_ms: z.number().int().positive().default(5000),
-    exit_strategy: ExitStrategySchema.default({
-      stop_loss_pct: -60,
-      first_take_profit_multiple: 5,
-      second_take_profit_multiple: 7,
-      take_profit_sell_pct: 50,
-      trailing_stop_enabled: true,
-      trailing_drawdown_pct: -50,
-      momentum_take_profit_enabled: true,
-      momentum_min_multiple: 5,
-      momentum_negative_change_5m_pct: -15
-    })
+    exit_strategy: ExitStrategySchema.default({})
   }),
   risk: z.object({
     max_market_cap: z.number().positive().optional(),

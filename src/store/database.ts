@@ -149,8 +149,8 @@ export class TraderDatabase {
         chain, contract, trader_username, trader_id, entry_price_usd, current_price_usd,
         peak_price_usd, amount, token_quantity, investment_usd, remaining_pct, status,
         entry_tx_hash, pnl_pct, pnl_usd, realized_pnl_pct, realized_pnl_usd, exit_strategy_json,
-        tp5_taken, tp7_taken, trailing_active, opened_at, native_exits, wallet, slippage_bps
-      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, ?, 0, 0, 0, ?, ?, ?, ?)
+        tp5_taken, tp7_taken, trailing_active, opened_at, native_exits, wallet, slippage_bps, priority_fee
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 'open', ?, 0, 0, 0, 0, ?, 0, 0, 0, ?, ?, ?, ?, ?)
     `).run(
       intent.token.chain,
       intent.token.contract,
@@ -164,7 +164,7 @@ export class TraderDatabase {
       investmentUsd ?? null,
       txHash ?? null,
       JSON.stringify(intent.exitStrategy),
-      Date.now(), Number(nativeExits), wallet ?? null, intent.slippageBps
+      Date.now(), Number(nativeExits), wallet ?? null, intent.slippageBps, intent.priorityFee
     );
 
     return Number(result.lastInsertRowid);
@@ -239,8 +239,8 @@ export class TraderDatabase {
         trailing_active=max(trailing_active,?), updated_at=? where id=?`).run(
         closed ? 0 : left, closed ? "closed" : "open", txHash ?? null, closed ? Date.now() : null,
         price, price, pct * sold / 100, usd * sold / 100, pct, row.token_quantity == null ? null : usd * left / 100,
-        Number(reason === "take_profit_5x"), Number(reason === "take_profit_7x"), Number(reason === "momentum_take_profit"),
-        Number(reason === "take_profit_5x" && position.exitStrategy?.trailing_stop_enabled !== false), Date.now(), position.id
+        Number(reason === "first_take_profit"), Number(reason === "second_take_profit"), Number(reason === "momentum_take_profit"),
+        Number(reason === "first_take_profit" && position.exitStrategy?.trailing_stop_enabled !== false), Date.now(), position.id
       );
     });
   }
@@ -451,6 +451,7 @@ export class TraderDatabase {
     addColumnIfMissing(this.db, "positions", "exit_pending", "integer not null default 0");
     addColumnIfMissing(this.db, "positions", "momentum_taken", "integer not null default 0");
     addColumnIfMissing(this.db, "positions", "wallet", "text");
+    addColumnIfMissing(this.db, "positions", "priority_fee", "text");
     addColumnIfMissing(this.db, "positions", "slippage_bps", "integer");
     addColumnIfMissing(this.db, "positions", "token_quantity", "real");
     addColumnIfMissing(this.db, "positions", "investment_usd", "real");
@@ -465,6 +466,7 @@ interface DbPosition {
   native_exits: number | null;
   wallet: string | null;
   slippage_bps: number | null;
+  priority_fee: string | null;
   exit_pending: number;
   momentum_taken: number;
   id: number;
@@ -542,10 +544,11 @@ function positionFromRow(row: DbPosition): Position {
     nativeExits: row.native_exits == null ? undefined : Boolean(row.native_exits),
     wallet: row.wallet ?? undefined,
     slippageBps: row.slippage_bps ?? undefined,
+    priorityFee: row.priority_fee ?? undefined,
     exitPending: Boolean(row.exit_pending),
     momentumTaken: Boolean(row.momentum_taken),
-    tp5Taken: Boolean(row.tp5_taken),
-    tp7Taken: Boolean(row.tp7_taken),
+    firstTargetTaken: Boolean(row.tp5_taken),
+    secondTargetTaken: Boolean(row.tp7_taken),
     trailingActive: Boolean(row.trailing_active),
     openedAt: row.opened_at,
     closedAt: row.closed_at ?? undefined

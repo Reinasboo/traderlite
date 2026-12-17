@@ -18,6 +18,7 @@ export interface GmgnExecutorOptions {
   orderPollAttempts: number;
   orderPollIntervalMs: number;
   defaultSlippageBps: number;
+  defaultPriorityFee?: string;
   attachExitOrders: boolean;
   exitStrategy: ExitStrategy;
 }
@@ -64,10 +65,9 @@ export class GmgnExecutor {
       "--raw"
     ];
 
-    appendPriorityArgs(args, intent.token.chain, intent.priorityFee);
+    appendSolanaFees(args, intent.token.chain, intent.priorityFee);
     appendAntiMev(args, intent.token.chain);
     appendExitConditionOrders(args, this.options, intent.exitStrategy);
-    appendConditionOrderFeeArgs(args, intent.token.chain, intent.priorityFee, this.options);
     appendAutomationConfirmation(args, this.options);
 
     return this.executeSwap(args, swapParamsForBuy(intent, wallet, input.address, amount, this.options));
@@ -90,6 +90,7 @@ export class GmgnExecutor {
       "--raw"
     ];
 
+    appendSolanaFees(args, position.chain, position.priorityFee ?? this.options.defaultPriorityFee);
     appendAntiMev(args, position.chain);
     appendAutomationConfirmation(args, this.options);
 
@@ -425,15 +426,16 @@ function appendAntiMev(args: string[], chain: string): void {
   }
 }
 
-function appendPriorityArgs(args: string[], chain: string, priorityFee: string): void {
-  if (chain === "solana") {
-    args.push("--priority-fee", priorityFee.replace(/\s*SOL$/i, ""));
-  }
+function solanaFees(chain: string, priorityFee = "0.0001 SOL") {
+  if (chain !== "solana") return {};
+  const fee = priorityFee.replace(/\s*SOL$/i, "");
+  return { priority_fee: fee, tip_fee: fee };
 }
 
-function appendConditionOrderFeeArgs(args: string[], chain: string, priorityFee: string, options: GmgnExecutorOptions): void {
-  if (chain === "solana" && options.attachExitOrders) {
-    args.push("--tip-fee", priorityFee.replace(/\s*SOL$/i, ""));
+function appendSolanaFees(args: string[], chain: string, priorityFee?: string): void {
+  const fees = solanaFees(chain, priorityFee);
+  if (fees.priority_fee && fees.tip_fee) {
+    args.push("--priority-fee", fees.priority_fee, "--tip-fee", fees.tip_fee);
   }
 }
 
@@ -448,10 +450,7 @@ function swapParamsForBuy(intent: TradeIntent, fromAddress: string, inputToken: 
     slippage: Number(slippagePct(intent.slippageBps)),
     is_anti_mev: intent.token.chain !== "base",
     ...(conditionOrders ? { condition_orders: conditionOrders, sell_ratio_type: "hold_amount" } : {}),
-    ...(intent.token.chain === "solana" ? {
-      priority_fee: intent.priorityFee.replace(/\s*SOL$/i, ""),
-      ...(conditionOrders ? { tip_fee: intent.priorityFee.replace(/\s*SOL$/i, "") } : {})
-    } : {})
+    ...solanaFees(intent.token.chain, intent.priorityFee)
   };
 }
 
@@ -476,7 +475,7 @@ function buildExitConditionOrders(options: GmgnExecutorOptions, strategy: ExitSt
   ];
 
   if (strategy.second_take_profit_multiple) {
-    orders.push({ order_type: "profit_stop", side: "sell", price_scale: profitScaleFromMultiple(strategy.second_take_profit_multiple), sell_ratio: sellRatio });
+    orders.push({ order_type: "profit_stop", side: "sell", price_scale: profitScaleFromMultiple(strategy.second_take_profit_multiple), sell_ratio: percentString(strategy.second_take_profit_sell_pct ?? strategy.take_profit_sell_pct) });
   }
 
   if (strategy.trailing_stop_enabled) {
@@ -511,6 +510,7 @@ function swapParamsForSell(position: Position, fromAddress: string, outputToken:
     input_amount: "0",
     input_amount_bps: String(Math.round(sellPct * 100)),
     slippage: Number(slippagePct(position.slippageBps ?? options.defaultSlippageBps)),
+    ...solanaFees(position.chain, position.priorityFee ?? options.defaultPriorityFee),
     is_anti_mev: position.chain !== "base"
   };
 }

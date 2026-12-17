@@ -14,7 +14,7 @@ The dashboard is read-only. It monitors bot status, approved traders, monitored 
 - Database-level duplicate protection per `(chain, contract)`
 - SQLite position, trade, exit, event, and price snapshot storage
 - Read-only terminal-style dashboard
-- Configurable 5x/7x take profit, -60% stop loss, post-5x trailing stop, and momentum take-profit guard
+- Configurable 4x and 10x targets, -60% stop loss, optional trailing and momentum exits
 - Railway-friendly start command
 
 ## Safety Defaults
@@ -22,9 +22,9 @@ The dashboard is read-only. It monitors bot status, approved traders, monitored 
 The default config uses:
 
 - `GMGN_DRY_RUN=true`
-- `0.05 SOL` buy size
-- `500` slippage bps
-- `0.001 SOL` Solana priority fee
+- `0.06 SOL` buy size
+- `2000` slippage bps (20%) on buys and sells
+- `0.0001 SOL` Solana priority fee plus a matching `0.0001 SOL` GMGN tip per buy or sell
 - duplicate protection enabled
 - read-only dashboard
 
@@ -140,9 +140,9 @@ approved_accounts:
   - username: "TraderOne"
     enabled: true
     profile:
-      amount: "0.05 SOL"
-      slippage_bps: 500
-      priority_fee: "0.001 SOL"
+      amount: "0.06 SOL"
+      slippage_bps: 2000
+      priority_fee: "0.0001 SOL"
       delay_ms: 0
   - username: "TraderTwo"
     enabled: true
@@ -197,24 +197,15 @@ Run `npm run test:dashboard` with Playwright Chromium installed to check the das
 Default strategy:
 
 - Stop loss: sell 100% at -60% from entry.
-- First take profit: sell 50% at 5x from entry.
-- After 5x take profit: enable trailing stop.
-- Trailing stop: close remaining position after a 50% drawdown from the post-5x peak.
-- Second take profit: sell 50% of remaining at 7x from entry.
-- Momentum take profit: after 5x only, sell 50% when 5-minute momentum turns negative beyond the configured threshold. It never fires below 5x.
+- At 4x, sell 60% of the position.
+- At 10x, sell 50% of the remainder, leaving 20% of the original position.
+- Trailing and momentum exits are disabled. The stop loss remains active on the remainder.
 
-The worker actively checks every open position on `trade.exit_monitor_interval_ms` milliseconds. Each pass reads wallet token balance, GMGN token info, and GMGN 1-minute kline data, stores the latest price/market-cap/liquidity/volume snapshot, then evaluates the exit rules above.
-
-When `GMGN_ATTACH_EXIT_ORDERS=true`, new live buys also include GMGN native condition orders:
-
-- `profit_stop` at 5x for 50% of current holdings.
-- `profit_stop` at 7x for 50% of current holdings.
-- `loss_stop` at -60% for 100% of current holdings.
-- `profit_stop_trace` activated at 5x with a 50% drawdown callback for 100% of remaining holdings.
+The worker checks open positions on each monitor interval. With native exits enabled, buys request two profit stops at +300% and +900% using current holdings and a full loss stop at -60%. Solana's network base fee is separate from the priority fee and tip.
 
 Each new position stores its wallet and exit manager. When GMGN returns a `strategy_order_id`, GMGN alone executes exits. If native orders were requested but the confirmed receipt lacks a strategy ID, the worker manages exits and logs a warning. Verify this case against your GMGN account. The monitor tracks balances and estimates external sales from observed changes when the original quantity is known. This includes sales made outside the bot. Use `GMGN_ATTACH_EXIT_ORDERS=false` for worker-managed exits including the one-time momentum rule. Changing this setting affects new positions. Older positions without an ownership field use the current setting, so verify their existing orders before restarting.
 
-Exit percentages apply to current holdings. The ledger stores the fraction of the original quantity sold. Two consecutive 50% exits leave 25%. PnL uses fill prices where available and market estimates otherwise. Fees are excluded. Dashboard aggregate percentages use the known cost basis.
+Exit percentages apply to current holdings. The ledger stores the fraction of the original quantity sold. PnL uses fill prices where available and market estimates otherwise. Fees are excluded. Dashboard aggregate percentages use the known cost basis.
 
 ### Simulation
 

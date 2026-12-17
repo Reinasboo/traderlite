@@ -22,18 +22,18 @@ export function evaluateExit(position: Position, market: MarketSnapshot, config:
     };
   }
 
-  if (!position.tp5Taken && multiple >= strategy.first_take_profit_multiple) {
+  if (!position.firstTargetTaken && multiple >= strategy.first_take_profit_multiple) {
     return {
-      reason: "take_profit_5x",
+      reason: "first_take_profit",
       sellPct: strategy.take_profit_sell_pct,
       note: `First take profit hit at ${multiple.toFixed(2)}x.`
     };
   }
 
-  if (strategy.second_take_profit_multiple && !position.tp7Taken && multiple >= strategy.second_take_profit_multiple) {
+  if (strategy.second_take_profit_multiple && !position.secondTargetTaken && multiple >= strategy.second_take_profit_multiple) {
     return {
-      reason: "take_profit_7x",
-      sellPct: strategy.take_profit_sell_pct,
+      reason: "second_take_profit",
+      sellPct: strategy.second_take_profit_sell_pct ?? strategy.take_profit_sell_pct,
       note: `Second take profit hit at ${multiple.toFixed(2)}x.`
     };
   }
@@ -49,7 +49,7 @@ export function evaluateExit(position: Position, market: MarketSnapshot, config:
   if (
     !position.momentumTaken &&
     strategy.momentum_take_profit_enabled &&
-    position.tp5Taken &&
+    position.firstTargetTaken &&
     multiple >= strategy.momentum_min_multiple &&
     market.priceChange5mPct !== undefined &&
     market.priceChange5mPct <= strategy.momentum_negative_change_5m_pct
