@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Portfolio | Trader Lite</title>
+    <meta name="description" content="Trader Lite monitoring dashboard for Telegram signal flow, execution state, positions, and realized performance." />
+    <meta name="theme-color" content="#0b0f14" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Trader Lite" />
+    <meta property="og:title" content="Trader Lite Dashboard" />
+    <meta property="og:description" content="A focused monitoring view for signal flow, execution health, positions, and realized performance." />
+    <meta property="og:image" content="https://trader-lite-production-380f249a.up.railway.app/social-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Trader Lite Dashboard" />
+    <meta name="twitter:description" content="Monitoring for signal flow, execution health, positions, and realized performance." />
+    <meta name="twitter:image" content="https://trader-lite-production-380f249a.up.railway.app/social-preview.png" />
+    <link rel="stylesheet" href="/dashboard.css" />
+    <script src="/dashboard.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <a class="brand" href="#overview"
+          ><svg viewBox="0 0 36 32" aria-hidden="true">
+            <path
+              d="M0 24 10 5h7L7 24zm10 4L25 0h8L18 28zm11 1 9-17h6l-9 17z"
+            /></svg
+          >Trader <span>Lite</span></a
+        >
+        <nav aria-label="Dashboard">
+          <a href="#overview">Overview</a><a href="#execution">Execution</a
+          ><a href="#sources">Sources</a><a href="#activity">Activity</a>
+        </nav>
+        <div class="tools">
+          <span id="mode">Connecting</span>
+          <button id="theme" aria-label="Toggle color theme"></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="titlebar">
+        <h1>Portfolio</h1>
+        <div class="tools">
+          <span id="health" role="status">Checking worker</span>
+          <span id="stamp"></span>
+          <button id="refresh" aria-label="Refresh data"></button>
+          <button id="pause" aria-label="Pause updates"></button>
+        </div>
+      </div>
+      <div id="alert" role="alert" hidden></div>
+      <div id="overview">
+        <div class="grid">
+          <section class="performance">
+            <div class="bar">
+              <h2>Realized P&amp;L <small>USD</small></h2>
+              <div
+                id="range"
+                class="switch"
+                role="group"
+                aria-label="Performance range"
+              >
+                <button aria-pressed="true">7D</button
+                ><button aria-pressed="false">30D</button
+                ><button aria-pressed="false">90D</button>
+              </div>
+            </div>
+            <div id="chart"></div>
+            <div id="metrics"></div>
+          </section>
+          <section class="plan">
+            <div class="bar">
+              <h2>Exit strategy</h2>
+              <select id="profile" aria-label="Strategy profile">
+                <option>Default</option>
+              </select>
+            </div>
+            <div id="rules"></div>
+          </section>
+        </div>
+      </div>
+      <div class="grid" id="desk">
+        <section class="ledger">
+          <div class="bar">
+            <div id="tabs" class="tabs" role="group" aria-label="Records"></div>
+            <div class="filters">
+              <label id="find"
+                ><input
+                  type="search"
+                  id="query"
+                  aria-label="Search records"
+                  placeholder="Search positions"
+              /></label>
+              <select id="chain" aria-label="Chain">
+                <option value="">All chains</option>
+                <option value="solana">Solana</option>
+                <option value="ethereum">Ethereum</option>
+                <option value="base">Base</option>
+                <option value="bsc">BSC</option>
+              </select>
+            </div>
+          </div>
+          <div id="records"></div>
+        </section>
+        <section id="recent">
+          <div class="bar">
+            <h2>Recent activity</h2>
+            <a href="#activity">View all</a>
+          </div>
+          <div id="feed"></div>
+        </section>
+      </div>
+      <footer>
+        <span>Trader Lite &nbsp; / &nbsp; Read-only monitor</span
+        ><span id="summary"></span>
+      </footer>
+    </main>
+    <dialog aria-labelledby="detail-title">
+      <div class="bar">
+        <h2 id="detail-title">Details</h2>
+        <button id="close" aria-label="Close details"></button>
+      </div>
+      <div id="details"></div>
+    </dialog>
+  </body>
+</html>
+
