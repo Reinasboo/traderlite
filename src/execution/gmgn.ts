@@ -1,9 +1,11 @@
 import { nativeUnits } from "../worker/risk.js";
+import { MarketGate, jupiterPrice } from "./marketData.js";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
 import type { Chain, ExitStrategy, MarketSnapshot, Position, TradeIntent } from "../domain.js";
 import type { ChainWallets } from "../config.js";
+import { JupiterExecutor, UncertainOrderError, type JupiterExecutorOptions } from "./jupiter.js";
 
 export interface GmgnExecutorOptions {
   path: string;
@@ -21,6 +23,7 @@ export interface GmgnExecutorOptions {
   defaultPriorityFee?: string;
   attachExitOrders: boolean;
   exitStrategy: ExitStrategy;
+  jupiter?: JupiterExecutorOptions;
 }
 
 export interface ExecutionResult {
@@ -41,16 +44,26 @@ export interface ExecutionResult {
   stderr: string;
 }
 
-export class UncertainOrderError extends Error {}
+export { UncertainOrderError };
 
 export class GmgnExecutor {
+  private readonly marketGate = new MarketGate();
+  private readonly lastActivity = new Map<string, number>();
+  private readonly fallback = new Set<string>();
   wallet(chain: Chain): string {
     return walletForChain(this.options, chain);
   }
 
-  constructor(private readonly options: GmgnExecutorOptions) {}
+  private readonly jupiter?: JupiterExecutor;
+
+  constructor(private readonly options: GmgnExecutorOptions) {
+    if (options.jupiter) this.jupiter = new JupiterExecutor(options.jupiter);
+  }
 
   async buy(intent: TradeIntent): Promise<ExecutionResult> {
+    if (intent.token.chain === "solana" && this.options.jupiter?.enabled && this.jupiter) {
+      return this.jupiter.buy(intent, walletForChain(this.options, intent.token.chain));
+    }
     const input = currencyForChain(intent.token.chain);
     const amount = nativeUnits(intent.amount, intent.token.chain);
     const wallet = walletForChain(this.options, intent.token.chain);
@@ -76,6 +89,11 @@ export class GmgnExecutor {
   async sell(position: Position, sellPct: number, reason: string): Promise<ExecutionResult> {
     if (position.nativeExits) throw new Error("GMGN manages exits for this position");
     if (!(sellPct > 0 && sellPct <= 100)) throw new Error("Invalid sell percentage");
+    if (position.chain === "solana" && this.options.jupiter?.enabled && this.jupiter) {
+      const wallet = walletForChain(this.options, position.chain);
+      if (position.wallet && position.wallet !== wallet) throw new Error("Position wallet mismatch");
+      return this.jupiter.sell({ ...position, slippageBps: position.slippageBps ?? this.options.defaultSlippageBps }, sellPct, wallet);
+    }
     const output = currencyForChain(position.chain);
     const wallet = walletForChain(this.options, position.chain);
     if (position.wallet && position.wallet !== wallet) throw new Error("Position wallet mismatch");
@@ -99,13 +117,35 @@ export class GmgnExecutor {
   }
 
   async tokenSnapshot(chain: string, contract: string): Promise<MarketSnapshot | null> {
+    const jupiter = this.options.jupiter;
+    if (chain !== "solana" || !jupiter?.enabled || this.options.dryRun) return this.gmgnSnapshot(chain, contract);
+    let reason = "GMGN missing price";
+    try {
+      const snapshot = await this.gmgnSnapshot(chain, contract);
+      if (snapshot) {
+        if (this.fallback.delete(contract)) console.info("GMGN pricing restored", contract);
+        return { ...snapshot, priceSource: "gmgn" };
+      }
+    } catch (error) {
+      reason = error instanceof Error && error.message.startsWith("GMGN ") ? error.message : "GMGN unavailable";
+    }
+    if (!this.fallback.has(contract)) {
+      console.warn("Using Jupiter price fallback", contract, reason);
+      this.fallback.add(contract);
+    }
+    const price = await jupiterPrice(contract, process.env[jupiter.apiKeyEnv] ?? "").catch(() => null);
+    if (!price) throw new Error(reason + " and Jupiter price unavailable");
+    return price;
+  }
+
+  private async gmgnSnapshot(chain: string, contract: string): Promise<MarketSnapshot | null> {
     if (this.options.dryRun && !this.options.dryRunMarketData) return null;
     const network = toGmgnChain(chain);
     const client = this.options.executionMode === "api" || this.options.dryRun ? await this.apiClient(false) : null;
     const [payload, klinePayload] = await Promise.all([
-      client ? client.getTokenInfo(network, contract)
+      client ? this.marketGate.read<any>(() => client.getTokenInfo(network, contract))
         : this.run(["token", "info", "--chain", network, "--address", contract, "--raw"], false).then(r => parseJson(r.stdout)),
-      (client ? client.getTokenKline(network, contract, "1m")
+      this.jupiter && this.options.jupiter?.enabled && network === "sol" && !this.options.exitStrategy.momentum_take_profit_enabled ? null : (client ? this.marketGate.read<any>(() => client.getTokenKline(network, contract, "1m"))
         : this.run(["market", "kline", "--chain", network, "--address", contract, "--resolution", "1m", "--raw"], false)
           .then(r => parseJson(r.stdout))).catch(() => null)
     ]);
@@ -141,6 +181,22 @@ export class GmgnExecutor {
 
     const result = await this.run(["portfolio", "token-balance", "--chain", toGmgnChain(chain), "--wallet", wallet, "--token", contract, "--raw"], false);
     return parseJson(result.stdout) ?? result.stdout;
+  }
+
+  async verifyBalance(chain: Chain, mint: string, reported: number | undefined) {
+    if (this.jupiter && this.options.jupiter?.enabled && chain === "solana" && !this.options.dryRun) {
+      return this.jupiter.walletBalance(this.wallet(chain), mint);
+    }
+    return reported;
+  }
+
+  async walletActivity(mint: string): Promise<unknown[]> {
+    if ((this.lastActivity.get(mint) ?? 0) > Date.now()) return [];
+    this.lastActivity.set(mint, Date.now() + 30000);
+    const client = await this.apiClient(false);
+    const result = await this.marketGate.read<any>(() => client.getWalletActivity("sol", this.wallet("solana"), { token_address: mint, limit: 50 }));
+    const rows = (result.data ?? result).activities;
+    return Array.isArray(rows) ? rows : [];
   }
 
   private async executeSwap(args: string[], apiParams: Record<string, unknown>): Promise<ExecutionResult> {

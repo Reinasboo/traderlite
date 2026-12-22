@@ -1,0 +1,11 @@
+.env*
+.secrets/
+.agents/
+.claude/
+.vscode/
+config.yaml
+*.log
+*.sqlite*
+node_modules/
+dist/
+.git/

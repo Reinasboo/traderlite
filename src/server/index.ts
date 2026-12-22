@@ -10,6 +10,9 @@ const port = Number(process.env.PORT ?? 3000);
 
 const assets = new Map([
   ["/", ["text/html", "index.html"]],
+  ["/favicon.svg", ["image/svg+xml", "favicon.svg"]],
+  ["/social-preview.svg", ["image/svg+xml", "social-preview.svg"]],
+  ["/social-preview.png", ["image/png", "social-preview.png"]],
   ["/dashboard.css", ["text/css", "dashboard.css"]],
   ["/dashboard.js", ["text/javascript", "dashboard.js"]]
 ].map(([path, [type, file]]) => [path, { type, content: readFileSync(new URL("./dashboard/" + file, import.meta.url)) }]));
@@ -21,12 +24,17 @@ const server = createServer((request, response) => {
     return;
   }
 
-  if (!requireDashboardAuth(config, request, response)) {
+  const path = request.url?.split("?")[0] ?? "/";
+  const publicAsset = ['/favicon.svg', '/social-preview.svg', '/social-preview.png'].includes(path);
+  const socialPreview = path === "/" && isSocialPreviewCrawler(request.headers["user-agent"]);
+  if (!publicAsset && !socialPreview && !requireDashboardAuth(config, request, response)) {
     return;
   }
 
-  const path = request.url?.split("?")[0] ?? "/";
   response.setHeader("cache-control", "no-store");
+  response.setHeader("x-content-type-options", "nosniff");
+  response.setHeader("referrer-policy", "no-referrer");
+  response.setHeader("permissions-policy", "camera=(), microphone=(), geolocation=()");
   response.setHeader("content-security-policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
   if (path === "/api/monitor") {
     response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
@@ -42,6 +50,10 @@ const server = createServer((request, response) => {
   response.writeHead(200, { "content-type": asset.type + "; charset=utf-8" });
   response.end(asset.content);
 });
+
+function isSocialPreviewCrawler(userAgent: string | undefined): boolean {
+  return /whatsapp|facebookexternalhit|twitterbot|linkedinbot|slackbot|telegrambot|discordbot/i.test(userAgent ?? "");
+}
 
 const host = process.env.DASHBOARD_HOST ?? (config.dashboard.auth_enabled ? "0.0.0.0" : "127.0.0.1");
 server.listen(port, host, () => {
@@ -89,13 +101,18 @@ function monitorPayload() {
     })),
     strategy: config.trade.exit_strategy,
     history: db.realizedHistory(),
+    deposits: db.accountSummary(),
     ...snapshotForDashboard(activeGroupIds)
   };
 }
 
 function snapshotForDashboard(ids: Array<string | number>) {
   const snapshot = db.monitoringSnapshot(ids);
-  for (const position of [...snapshot.open, ...snapshot.closed]) delete position.wallet;
+  for (const position of [...snapshot.open, ...snapshot.closed]) {
+    delete position.wallet;
+    if (config.jupiter.enabled && !config.gmgn.dry_run && position.chain === "solana" && !position.nativeExits && position.investmentSol == null) position.receiptPending = true;
+    if (position.walletReview || position.receiptPending) delete position.pnlUsd;
+  }
   return snapshot;
 }
 

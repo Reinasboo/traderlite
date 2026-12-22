@@ -213,7 +213,7 @@ function chart() {
   $("chart").dataset.series = JSON.stringify(series);
   $("chart").dataset.found = String(found);
   const description = found
-    ? `Cumulative over ${days} days, UTC`
+    ? `Cumulative over ${days} days, UTC · Realized USD estimate`
     : `No priced exits in the last ${days} days`;
   const figure = `<div class="figure"><div class="big ${tone(total)}">${found ? money(total) : "&mdash;"}</div><p id="hint">${description}</p></div>`;
   if (!found) {
@@ -443,8 +443,14 @@ function records() {
           text(trader(p)),
           money(p.entryPriceUsd),
           money(p.currentPriceUsd),
-          `<span class="${tone(value)}">${pair(pct(value), p.investmentUsd ? money(closed ? p.realizedPnlUsd : p.pnlUsd) : "N/A")}</span>`,
-          p.exitPending
+          p.walletReview || p.receiptPending ? status("P&L pending", "warn")
+            : closed && p.realizedPnlSol != null
+              ? pair(p.realizedPnlSol.toFixed(7) + " SOL · " + pct(100*p.realizedPnlSol/p.investmentSol), "≈ " + money(p.realizedPnlUsd))
+              : `<span class="${tone(value)}">${pair(pct(value), p.investmentUsd ? money(closed ? p.realizedPnlUsd : p.pnlUsd) : "N/A")}</span>`,
+          p.walletReview ? status(p.walletReview, "warn")
+            : p.lastExitReason === "manual_close" ? status("Closed manually", "good")
+            : p.lastExitReason === "external_sell" ? pair("Manual sale · " + pct(p.remainingPct).replace("+", "") + " left", money(p.realizedPnlUsd) + " realized")
+            : p.exitPending
             ? status("Review", "warn")
             : pct(p.remainingPct).replace("+", ""),
         ];
@@ -459,7 +465,7 @@ function records() {
         text(trader(p)),
         text(p.amount),
         status(
-          label(p.status),
+          p.wallet_review || (p.last_exit === "manual_close" ? "Closed manually" : p.last_exit === "external_sell" ? "Partial manual sale" : p.position_status === "closed" ? "Closed" : label(p.status)),
           p.status === "bought"
             ? "good"
             : p.status === "failed"
@@ -475,9 +481,9 @@ function records() {
       (p) => [
         "#" + Number(p.position_id),
         stamp(p.created_at),
-        text(label(p.reason)),
+        text(p.reason === "manual_close" ? "Closed manually" : p.reason === "external_sell" ? "Partial manual sale" : label(p.reason)),
         p.sell_pct.toFixed(2) + "%",
-        money(p.realized_usd),
+        p.realized_sol != null ? pair(p.realized_sol.toFixed(7) + " SOL", "≈ " + money(p.realized_usd)) : p.realized_usd == null ? "Pending" : money(p.realized_usd),
         p.error ? status("Review", "warn") : status("Recorded", "good"),
       ],
     ],
@@ -605,17 +611,30 @@ function render() {
     }
     const metric = (name, value, limit, style = "") =>
       `<div class="metric"><div class="sub">${name}</div><strong class="${style}">${esc(value)}${limit ? `<small>/ ${limit}</small>` : ""}</strong></div>`;
-    const open = data.open.reduce((sum, p) => sum + (p.pnlUsd || 0), 0);
-    const known = data.open.every((p) => p.investmentUsd != null);
+    const priced = data.open.filter(p => !p.walletReview && !p.receiptPending);
+    const open = priced.reduce((sum, p) => sum + (p.pnlUsd || 0), 0);
+    const known = priced.every((p) => p.investmentUsd != null) && (priced.length || !data.open.length);
     $("metrics").innerHTML =
       metric(
-        "Open P&L",
+        priced.length === data.open.length ? "Open P&L" : "Open P&L · pending excluded",
         known ? money(open) : "N/A",
         null,
         known ? tone(open) : "",
       ) +
       metric("Open positions", data.openPositions, data.bot.maxOpen) +
       metric("Buys today", data.todayTrades, data.bot.maxDaily);
+    const deposits = data.deposits;
+    $("deposits").hidden = !deposits?.funded;
+    if (deposits?.funded) {
+      const sol = n => (n / 1e9).toFixed(9) + " SOL";
+      $("depositTotals").textContent = [
+        "Funded " + sol(deposits.funded),
+        "Returned " + sol(deposits.returned),
+        "Outstanding " + sol(deposits.funded - deposits.returned),
+        "Net cleanup refunds " + sol(deposits.net),
+        "Cleanup costs " + sol(deposits.cleanupCost)
+      ].join(" · ");
+    }
     rules();
     chart();
     activity();

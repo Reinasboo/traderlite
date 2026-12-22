@@ -42,6 +42,7 @@ export interface TradeIntent {
 }
 
 export interface MarketSnapshot {
+  priceSource?: "gmgn" | "jupiter";
   chain: Chain;
   contract: string;
   priceUsd: number;
@@ -75,9 +76,15 @@ export interface Position {
   pnlUsd?: number;
   realizedPnlPct: number;
   realizedPnlUsd?: number;
+  realizedPnlSol?: number;
+  investmentSol?: number;
+  signalPriceUsd?: number;
+  receiptPending?: boolean;
   exitStrategy?: ExitStrategy;
   nativeExits?: boolean;
   exitPending?: boolean;
+  walletReview?: string;
+  lastExitReason?: ExitReason;
   momentumTaken?: boolean;
   wallet?: string;
   slippageBps?: number;

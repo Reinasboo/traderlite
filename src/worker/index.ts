@@ -9,6 +9,7 @@ import { resolveDelay, sleep } from "./delay.js";
 import { needsMarketCheck, rejectionReason } from "./risk.js";
 import { readRecentGroupMessages, startTelegramListener } from "./telegram.js";
 import { startPositionMonitor } from "./positionMonitor.js";
+import { startReceipts } from "./receipts.js";
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
 const config = loadConfig();
@@ -29,7 +30,16 @@ const gmgn = new GmgnExecutor({
   defaultSlippageBps: config.trade.default_slippage_bps,
   defaultPriorityFee: config.trade.default_priority_fee,
   attachExitOrders: config.gmgn.attach_exit_orders,
-  exitStrategy: config.trade.exit_strategy
+  exitStrategy: config.trade.exit_strategy,
+  jupiter: {
+    enabled: config.jupiter.enabled,
+    apiHost: config.jupiter.api_host,
+    apiKeyEnv: config.jupiter.api_key_env,
+    rpcUrlEnv: config.jupiter.rpc_url_env,
+    privateKeyEnv: config.jupiter.private_key_env,
+    dryRun: config.gmgn.dry_run,
+    defaultPriorityFee: config.trade.default_priority_fee
+  }
 });
 let firstLiveTradeObserved = false;
 const workerStartedAt = Date.now();
@@ -39,8 +49,13 @@ if (!Number.isSafeInteger(telegramPollIntervalMs) || telegramPollIntervalMs < 10
   throw new Error("TELEGRAM_POLL_INTERVAL_MS must be at least 1000");
 }
 
-logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length }, "starting telegram alpha copy trader");
+logger.info({ groups: config.telegram.groups.length, approvedAccounts: config.approved_accounts.length,
+  solanaRoute: config.jupiter.enabled ? "jupiter" : "gmgn", dryRun: config.gmgn.dry_run,
+  marketData: config.gmgn.execution_mode }, "starting telegram alpha copy trader");
 startPositionMonitor(config, db, gmgn, logger, notifier);
+if (config.jupiter.enabled && !config.gmgn.dry_run && process.env[config.jupiter.rpc_url_env]) {
+  startReceipts(db, gmgn.wallet("solana"), process.env[config.jupiter.rpc_url_env]!);
+}
 
 const client = await startTelegramListener(config, handleLiveMessage);
 
@@ -144,7 +159,13 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
   }, "approved token message detected");
 
   for (const token of tokens) {
-    const market = needsMarketCheck(config.risk) ? await gmgn.tokenSnapshot(token.chain, token.contract).catch(() => null) : null;
+    const usesJupiter = config.jupiter.enabled && token.chain === "solana";
+    const requirePrice = usesJupiter && !config.gmgn.dry_run;
+    let priceError = "Missing entry price";
+    const market = needsMarketCheck(config.risk) || requirePrice ? await gmgn.tokenSnapshot(token.chain, token.contract).catch(error => {
+      if (error instanceof Error && error.message.endsWith("and Jupiter price unavailable")) priceError = error.message;
+      return null;
+    }) : null;
     const reason = rejectionReason(config, token, profile.amount, market);
     const intent = {
       token,
@@ -158,6 +179,11 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
       receivedAt: message.receivedAt
     };
 
+    if (requirePrice && !market) {
+      db.recordTrade(intent, "rejected", undefined, priceError);
+      db.logEvent("contract_message_skipped", { ...baseDecisionPayload, token, reason: priceError, action: "trade_rejected" });
+      continue;
+    }
     if (reason) {
       db.recordTrade(intent, "rejected", undefined, reason);
       db.logEvent("contract_message_skipped", {
@@ -199,6 +225,7 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
       const executionStartedAt = Date.now();
       logger.info({ token, delayMs, latencyMs: executionStartedAt - message.receivedAt }, "gmgn execution starting");
       db.logEvent("trade_submission_started", {
+        priceSource: market?.priceSource,
         token,
         messageId: message.id,
         chatId: message.chatId,
@@ -223,8 +250,9 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
       confirmed = true;
       const executionFinishedAt = Date.now();
       const verificationStartedAt = Date.now();
-      const tokenBalance = await gmgn.tokenBalance(token.chain, token.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
+      const tokenBalance = usesJupiter ? undefined : await gmgn.tokenBalance(token.chain, token.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
       const entryPrice = result.fillPriceUsd
+        ?? (usesJupiter ? market?.priceUsd : undefined)
         ?? (await gmgn.tokenSnapshot(token.chain, token.contract).catch(() => null))?.priceUsd
         ?? market?.priceUsd
         ?? (config.gmgn.dry_run && !config.gmgn.dry_run_market_data ? 1 : undefined);
@@ -244,7 +272,7 @@ async function handleLiveMessage(message: Awaited<ReturnType<typeof readRecentGr
         continue;
       }
 
-      if (!config.gmgn.dry_run && config.gmgn.attach_exit_orders && !nativeExits) {
+      if (!usesJupiter && !config.gmgn.dry_run && config.gmgn.attach_exit_orders && !nativeExits) {
         db.logEvent("native_exits_missing", { positionId, orderId: result.orderId, action: "worker_managed" });
         void notifier.send("No GMGN Strategy ID", { position: positionId, action: "Worker managing exits" });
       }

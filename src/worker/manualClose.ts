@@ -1,3 +1,28 @@
+import type { Position } from "../domain.js";
+
+// Match both sides by wallet, mint and transaction. Transfers have no sale proceeds.
+export function matchManualSales(position: Position, balance: number, rows: unknown[], recorded: Set<string>) {
+  if (!position.wallet || !position.entryTxHash || !position.tokenQuantity) return;
+  const activity = rows.map(objectFrom).filter(a => a.wallet === position.wallet &&
+    objectFrom(a.token).address === position.contract && typeof a.tx_hash === "string" && a.tx_hash &&
+    Number(a.token_amount) > 0 && Number.isFinite(Number(a.token_amount)) &&
+    Number.isSafeInteger(Number(a.timestamp)) && Number(a.timestamp) > 0);
+  const buy = activity.find(a => a.event_type === "buy" && a.tx_hash === position.entryTxHash);
+  if (!buy || Math.abs(Number(buy.token_amount) - position.tokenQuantity) > position.tokenQuantity * 1e-8) return;
+  const entry = (Number(buy.cost_usd) + Number(buy.gas_usd ?? 0)) / position.tokenQuantity;
+  if (!Number.isFinite(entry) || entry <= 0) return;
+  const fills = activity.filter(a => a.event_type === "sell" && Number(a.timestamp) >= Number(buy.timestamp)
+    && !recorded.has(String(a.tx_hash))).map(a => ({
+      signature: String(a.tx_hash), time: Number(a.timestamp) * 1000, quantity: Number(a.token_amount),
+      price: (Number(a.cost_usd) - Number(a.gas_usd ?? 0)) / Number(a.token_amount)
+    })).sort((a,b) => a.time - b.time);
+  const expected = position.tokenQuantity * position.remainingPct / 100;
+  if (!fills.length || new Set(fills.map(f => f.signature)).size !== fills.length ||
+      fills.some(f => !Number.isFinite(f.price) || f.price <= 0) ||
+      Math.abs(expected - balance - fills.reduce((n,f) => n + f.quantity, 0)) > expected * 1e-8) return;
+  return { entry, fills };
+}
+
 export function isManuallyClosed(balanceResponse: unknown): boolean {
   const balance = extractTokenBalance(balanceResponse);
   return balance !== undefined && balance <= 0;
