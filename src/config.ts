@@ -76,7 +76,18 @@ const ConfigSchema = z.object({
     default_delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0),
     duplicate_window_seconds: z.number().int().positive().default(86_400),
     exit_monitor_interval_ms: z.number().int().positive().default(5000),
-    exit_strategy: ExitStrategySchema.default({})
+    exit_strategy: ExitStrategySchema.default({
+      stop_loss_pct: -60,
+      first_take_profit_multiple: 4,
+      second_take_profit_multiple: 10,
+      take_profit_sell_pct: 60,
+      second_take_profit_sell_pct: 50,
+      trailing_stop_enabled: false,
+      trailing_drawdown_pct: -50,
+      momentum_take_profit_enabled: false,
+      momentum_min_multiple: 5,
+      momentum_negative_change_5m_pct: -15
+    })
   }),
   risk: z.object({
     max_market_cap: z.number().positive().optional(),
