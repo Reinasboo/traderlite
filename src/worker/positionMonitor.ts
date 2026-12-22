@@ -49,16 +49,25 @@ async function evaluatePosition(
     return;
   }
   if (config.gmgn.dry_run && !config.gmgn.dry_run_market_data) return;
+  const direct = config.jupiter?.enabled && position.chain === "solana" && !config.gmgn.dry_run;
   const [balance, market] = await Promise.all([
-    config.gmgn.dry_run ? undefined : gmgn.tokenBalance(position.chain, position.contract).then(extractTokenBalance),
+    config.gmgn.dry_run ? undefined : direct ? gmgn.verifyBalance(position.chain, position.contract, undefined)
+      : gmgn.tokenBalance(position.chain, position.contract).then(extractTokenBalance).catch(() => undefined),
     gmgn.tokenSnapshot(position.chain, position.contract).catch(() => null)
   ]);
+  const tracked = position.tokenQuantity && position.tokenQuantity * position.remainingPct / 100;
   if (!config.gmgn.dry_run && (balance === undefined || balance < 0)) {
     logger.warn({ positionId: position.id }, "wallet balance unavailable");
     return;
   }
   const refreshed = { ...position, currentPriceUsd: market?.priceUsd ?? position.currentPriceUsd };
   if (market) db.updateMarketSnapshot(position, market);
+  if (direct && position.exitPending) return;
+  if (direct && !position.nativeExits && balance !== undefined && (balance === 0 || (tracked && balance < tracked * (1 - 1e-8)))) {
+    if (!position.walletReview) db.walletReview(position.id, balance === 0 ? "Wallet empty · P&L pending" : "Balance reduced · P&L pending");
+    return;
+  }
+  if (position.walletReview && balance !== undefined) db.walletReview(position.id, null);
   if (balance === 0) {
     db.recordExit(refreshed, "manual_close", 100);
     db.logEvent("manual_close_detected", { positionId: position.id, token: position.contract });
@@ -120,9 +129,9 @@ async function evaluatePosition(
     const result = await gmgn.sell(refreshed, decision.sellPct, decision.reason);
     submitted = true;
     const finishedAt = Date.now();
-    const tokenBalance = await gmgn.tokenBalance(position.chain, position.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
+    const tokenBalance = direct ? undefined : await gmgn.tokenBalance(position.chain, position.contract).catch((error) => ({ error: error instanceof Error ? error.message : String(error) }));
     const filled = result.fillPriceUsd ? { ...refreshed, currentPriceUsd: result.fillPriceUsd } : refreshed;
-    db.recordExit(filled, decision.reason, decision.sellPct, result.txHash);
+    db.recordExit(filled, decision.reason, decision.sellPct, result.txHash, undefined, false, Date.now(), direct);
     persisted = true;
     db.logEvent("exit_executed", {
       positionId: position.id,

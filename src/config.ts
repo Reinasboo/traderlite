@@ -69,6 +69,13 @@ const ConfigSchema = z.object({
     order_poll_interval_ms: z.number().int().positive().default(5000),
     attach_exit_orders: z.boolean().default(true)
   }),
+  jupiter: z.object({
+    enabled: z.boolean().default(false),
+    api_host: z.string().url().default("https://api.jup.ag"),
+    api_key_env: z.string().default("JUPITER_API_KEY"),
+    rpc_url_env: z.string().default("HELIUS_RPC_URL"),
+    private_key_env: z.string().default("JUPITER_PRIVATE_KEY")
+  }).default({ enabled: false, api_host: "https://api.jup.ag", api_key_env: "JUPITER_API_KEY", rpc_url_env: "HELIUS_RPC_URL", private_key_env: "JUPITER_PRIVATE_KEY" }),
   trade: z.object({
     default_amount: z.string().min(1),
     default_slippage_bps: z.number().int().min(0).max(10_000),
@@ -76,7 +83,18 @@ const ConfigSchema = z.object({
     default_delay_ms: z.union([z.number().int().min(0), z.literal("random")]).default(0),
     duplicate_window_seconds: z.number().int().positive().default(86_400),
     exit_monitor_interval_ms: z.number().int().positive().default(5000),
-    exit_strategy: ExitStrategySchema.default({})
+    exit_strategy: ExitStrategySchema.default({
+      stop_loss_pct: -60,
+      first_take_profit_multiple: 4,
+      second_take_profit_multiple: 10,
+      take_profit_sell_pct: 60,
+      second_take_profit_sell_pct: 50,
+      trailing_stop_enabled: false,
+      trailing_drawdown_pct: -50,
+      momentum_take_profit_enabled: false,
+      momentum_min_multiple: 5,
+      momentum_negative_change_5m_pct: -15
+    })
   }),
   risk: z.object({
     max_market_cap: z.number().positive().optional(),
@@ -129,6 +147,7 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   const dashboard = objectAt(config, "dashboard");
   const database = objectAt(config, "database");
   const gmgn = objectAt(config, "gmgn");
+  const jupiter = objectAt(config, "jupiter");
   const walletAddresses = objectAt(gmgn, "wallet_addresses");
   const notifications = objectAt(config, "notifications");
   const telegramNotifications = objectAt(notifications, "telegram");
@@ -153,6 +172,11 @@ function applyEnvOverrides(rawConfig: unknown): unknown {
   setNumber(gmgn, "order_poll_attempts", process.env.GMGN_ORDER_POLL_ATTEMPTS);
   setNumber(gmgn, "order_poll_interval_ms", process.env.GMGN_ORDER_POLL_INTERVAL_MS);
   setBoolean(gmgn, "attach_exit_orders", process.env.GMGN_ATTACH_EXIT_ORDERS);
+  setBoolean(jupiter, "enabled", process.env.JUPITER_ENABLED);
+  setString(jupiter, "api_host", process.env.JUPITER_API_HOST);
+  setString(jupiter, "api_key_env", process.env.JUPITER_API_KEY_ENV);
+  setString(jupiter, "rpc_url_env", process.env.JUPITER_RPC_URL_ENV);
+  setString(jupiter, "private_key_env", process.env.JUPITER_PRIVATE_KEY_ENV);
   setBoolean(telegramNotifications, "enabled", process.env.NOTIFY_TELEGRAM_ENABLED);
   setString(telegramNotifications, "chat_id", process.env.NOTIFY_TELEGRAM_CHAT_ID);
 

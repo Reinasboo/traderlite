@@ -36,10 +36,17 @@ gmgn:
   order_poll_attempts: 3
   order_poll_interval_ms: 5000
   attach_exit_orders: true
+jupiter:
+  # Keep disabled until all credentials below are configured and verified.
+  enabled: false
+  api_host: "https://api.jup.ag"
+  api_key_env: "JUPITER_API_KEY"
+  rpc_url_env: "HELIUS_RPC_URL"
+  private_key_env: "JUPITER_PRIVATE_KEY"
 trade:
   default_amount: "0.06 SOL"
   default_slippage_bps: 2000
-  default_priority_fee: "0.0001 SOL"
+  default_priority_fee: "0.001 SOL"
   default_delay_ms: 0
   duplicate_window_seconds: 86400
   exit_monitor_interval_ms: 5000
@@ -69,7 +76,7 @@ approved_accounts:
     profile:
       amount: "0.06 SOL"
       slippage_bps: 2000
-      priority_fee: "0.0001 SOL"
+      priority_fee: "0.001 SOL"
       delay_ms: 0
   - username: "TraderTwo"
     enabled: true
