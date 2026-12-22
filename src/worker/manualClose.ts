@@ -1,5 +1,3 @@
-import type { Position } from "../domain.js";
-
 export function isManuallyClosed(balanceResponse: unknown): boolean {
   const balance = extractTokenBalance(balanceResponse);
   return balance !== undefined && balance <= 0;
@@ -12,6 +10,10 @@ export function extractTokenBalance(value: unknown): number | undefined {
 
   const root = objectFrom(value);
   const data = objectFrom(root.data ?? root);
+  const decimal = numberFrom(data.decimal);
+  if (decimal !== undefined && data.wallet_address && data.token_address && numberFrom(data.balance) !== undefined) {
+    return numberFrom(data.balance)! / 10 ** decimal;
+  }
   const candidates = [
     data.balance,
     data.amount,
@@ -53,10 +55,6 @@ function firstArray(object: Record<string, unknown>, keys: string[]): unknown[] 
   }
 
   return undefined;
-}
-
-export function manualCloseSellPct(position: Position): number {
-  return Math.max(0, Math.min(100, position.remainingPct));
 }
 
 function objectFrom(value: unknown): Record<string, unknown> {

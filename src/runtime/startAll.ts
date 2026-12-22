@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
-const dashboard = spawn("node", ["dist/src/server/index.js"], { stdio: "inherit", env: process.env });
+const { JUPITER_PRIVATE_KEY, HELIUS_RPC_URL, JUPITER_API_KEY, GMGN_PRIVATE_KEY, ...dashboardEnv } = process.env;
+const dashboard = spawn("node", ["dist/src/server/index.js"], { stdio: "inherit", env: dashboardEnv });
 let worker: ChildProcess | undefined;
 let workerRestartTimer: NodeJS.Timeout | undefined;
 let workerRestartDelayMs = 1_000;
@@ -48,4 +49,3 @@ function shutdown(code: number): void {
   }
   setTimeout(() => process.exit(code), 500).unref();
 }
-

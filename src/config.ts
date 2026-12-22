@@ -202,4 +202,3 @@ function setBoolean(target: Record<string, unknown>, key: string, value: string 
     target[key] = ["1", "true", "yes", "on"].includes(normalized);
   }
 }
-

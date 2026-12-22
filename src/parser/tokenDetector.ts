@@ -24,15 +24,16 @@ export function detectTokens(message: string): DetectedToken[] {
     }
   }
 
-  for (const contract of normalizedMessage.match(SOLANA_ADDRESS) ?? []) {
+  const plain = normalizedMessage.replace(URL_PATTERN, " ");
+  for (const contract of plain.match(SOLANA_ADDRESS) ?? []) {
     const key = `solana:${contract}`;
     if (!tokens.has(key)) {
       tokens.set(key, { chain: "solana", contract, source: "raw", original: contract });
     }
   }
 
-  for (const contract of normalizedMessage.match(EVM_ADDRESS) ?? []) {
-    const chain = inferEvmChain(normalizedMessage);
+  for (const contract of plain.match(EVM_ADDRESS) ?? []) {
+    const chain = inferEvmChain(plain);
     const key = `${chain}:${contract.toLowerCase()}`;
     if (tokens.has(key)) {
       continue;
@@ -57,12 +58,13 @@ function tokenFromUrl(rawUrl: string): DetectedToken | null {
     return null;
   }
 
-  const match = LINK_SOURCES.find((source) => url.hostname.includes(source.host));
+  const match = LINK_SOURCES.find((source) => url.hostname === source.host || url.hostname === "www." + source.host);
   if (!match) {
     return null;
   }
 
-  const text = decodeURIComponent(`${url.pathname} ${url.search}`);
+  let text: string;
+  try { text = decodeURIComponent(url.pathname + " " + url.search); } catch { return null; }
   const solana = text.match(SOLANA_ADDRESS)?.[0];
   if (solana) {
     return { chain: "solana", contract: solana, source: match.source, original: rawUrl };
@@ -82,7 +84,7 @@ function normalizeMessage(message: string): string {
 
 function inferEvmChain(text: string): Chain {
   const normalized = text.toLowerCase();
-  if (normalized.includes("base")) return "base";
-  if (normalized.includes("bsc") || normalized.includes("bnb")) return "bsc";
+  if (/\bbase\b/.test(normalized)) return "base";
+  if (/\b(bsc|bnb)\b/.test(normalized)) return "bsc";
   return "ethereum";
 }

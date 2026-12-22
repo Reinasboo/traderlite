@@ -1,4 +1,4 @@
-import { TelegramClient } from "telegram";
+import { TelegramClient, utils } from "telegram";
 import { NewMessage } from "telegram/events/index.js";
 import { StringSession } from "telegram/sessions/index.js";
 import type { EntityLike } from "telegram/define.js";
@@ -40,17 +40,13 @@ export async function startTelegramListener(config: AppConfig, handler: Telegram
     console.log("Telegram session:", client.session.save());
   }
 
-  const chatFilters = await resolveChatFilters(client, config);
-  const enabledChatIds = new Set(config.telegram.groups.filter((group) => group.enabled).flatMap((group) => normalizeChatIdVariants(group.id)));
+  const enabledChatIds = await resolveEnabledChats(client, config);
 
   client.addEventHandler(async (event) => {
     try {
       const message = event.message;
-      const chatId = normalizeChatId(String(message.chatId ?? ""));
-      if (enabledChatIds.size > 0 && !enabledChatIds.has(chatId)) {
-        return;
-      }
-
+      const chatId = String(message.chatId ?? "");
+      if (!enabledChatIds.has(chatId)) return;
       await handler(await observedMessageFromTelegram(message));
     } catch (error) {
       console.error("Telegram message handler failed:", error);
@@ -60,15 +56,26 @@ export async function startTelegramListener(config: AppConfig, handler: Telegram
   return client;
 }
 
-export async function readRecentGroupMessages(client: TelegramClient, config: AppConfig, limitPerGroup = 200): Promise<TelegramObservedMessage[]> {
+export async function resolveEnabledChats(client: TelegramClient, config: AppConfig): Promise<Set<string>> {
   const chatFilters = await resolveChatFilters(client, config);
+  const enabledChatIds = new Set<string>();
+  for (const chat of chatFilters) {
+    if (/^-?\d+$/.test(String(chat))) enabledChatIds.add(normalizeChatId(String(chat)));
+    else enabledChatIds.add(utils.getPeerId(await client.getEntity(chat)));
+  }
+
+  return enabledChatIds;
+}
+
+export async function readRecentGroupMessages(client: TelegramClient, config: AppConfig, limitPerGroup = 200): Promise<TelegramObservedMessage[]> {
+  const chatFilters = await resolveEnabledChats(client, config);
   const messages: TelegramObservedMessage[] = [];
 
   for (const chat of chatFilters) {
     try {
       const recent = await client.getMessages(chat, { limit: limitPerGroup });
       for (const message of recent) {
-        messages.push(await observedMessageFromTelegram(message));
+        if (String(message.chatId) === chat) messages.push(await observedMessageFromTelegram(message));
       }
     } catch (error) {
       console.error("Telegram history read failed:", error instanceof Error ? error.message : String(error));
@@ -86,12 +93,13 @@ async function observedMessageFromTelegram(message: {
   message?: string;
   getSender(): Promise<unknown>;
 }): Promise<TelegramObservedMessage> {
-  const sender = await message.getSender();
+  const receivedAt = Date.now();
+  const sender = (await message.getSender()) ?? {};
   const senderLike = sender as { username?: string; firstName?: string; lastName?: string; id?: { toString(): string } };
 
   return {
     id: String(message.id),
-    chatId: normalizeChatId(String(message.chatId ?? "")),
+    chatId: String(message.chatId ?? ""),
     text: message.message ?? "",
     messageAt: messageDateMs(message.date),
     sender: {
@@ -99,7 +107,7 @@ async function observedMessageFromTelegram(message: {
       telegramId: senderLike.id?.toString() ?? message.senderId?.toString(),
       displayName: [senderLike.firstName, senderLike.lastName].filter(Boolean).join(" ") || undefined
     },
-    receivedAt: Date.now()
+    receivedAt
   };
 }
 
@@ -150,15 +158,6 @@ function normalizeChatId(chatId: string): string {
   if (trimmed.startsWith("-100")) return trimmed;
   if (/^\d+$/.test(trimmed)) return `-100${trimmed}`;
   return trimmed.toLowerCase();
-}
-
-function normalizeChatIdVariants(chatId: string | number): string[] {
-  const normalized = normalizeChatId(String(chatId));
-  if (!normalized) return [];
-  if (normalized.startsWith("-100")) {
-    return [normalized, normalized.slice(4)];
-  }
-  return [normalized];
 }
 
 function messageDateMs(date: unknown): number | undefined {
